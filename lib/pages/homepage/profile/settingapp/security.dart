@@ -117,7 +117,7 @@ class Security extends StatelessWidget {
             const SizedBox(height: 20),
             GestureDetector(
               onTap: () {
-                _openLink("https://waves-company.github.io/about-wave/wavesafe.html");
+                _openLink("https://waves-company.github.io/about-wave/#/wavesafe");
               },
               child: Container(
                 constraints: const BoxConstraints(

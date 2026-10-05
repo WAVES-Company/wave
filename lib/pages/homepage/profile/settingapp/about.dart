@@ -98,7 +98,7 @@ class About extends StatelessWidget {
                     ),
                     GestureDetector(
                       onTap: () {
-                        _openLink("https://waves-company.github.io/about-wave/privacy.html");
+                        _openLink("https://waves-company.github.io/about-wave/#/privacy");
                       },
                       child: Row(
                         children: [
@@ -119,7 +119,7 @@ class About extends StatelessWidget {
                     ),
                     GestureDetector(
                       onTap: () {
-                        _openLink("https://waves-company.github.io/about-wave/terms.html");
+                        _openLink("https://waves-company.github.io/about-wave/#/terms");
                       },
                       child: Row(
                         children: [
@@ -140,7 +140,7 @@ class About extends StatelessWidget {
                     ),
                     GestureDetector(
                       onTap: () {
-                        _openLink("https://waves-company.github.io/about-wave/faq.html");
+                        _openLink("https://waves-company.github.io/about-wave/#/faq");
                       },
                       child: Row(
                         children: [
@@ -161,7 +161,7 @@ class About extends StatelessWidget {
                     ),
                     GestureDetector(
                       onTap: () {
-                        _openLink("https://waves-company.github.io/about-wave/wavesafe.html");
+                        _openLink("https://waves-company.github.io/about-wave/#/wavesafe");
                       },
                       child: Row(
                         children: [
