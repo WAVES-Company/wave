@@ -26,6 +26,8 @@ class CryptoEngine {
   static const _storage = FlutterSecureStorage();
   static const _dekStorageKey = 'ws_1_0_clean_dek';
   static enc.Key? _cachedKey;
+
+  /// Гарантированное получение ключа (загружает из secure storage, если нет в памяти)
   static Future<enc.Key> _getOrLoadKey() async {
     if (_cachedKey != null) return _cachedKey!;
     final base64Key = await _storage.read(key: _dekStorageKey);
@@ -33,7 +35,7 @@ class CryptoEngine {
       _cachedKey = enc.Key.fromBase64(base64Key);
       return _cachedKey!;
     }
-    throw Exception('Encryption key (DEK) not found on the device!');
+    throw Exception('Ключ шифрования (DEK) не найден на устройстве!');
   }
 
   static Future<bool> initLocalKey() async {
@@ -99,6 +101,7 @@ class DataSyncService {
   static RealtimeChannel? _realtimeChannel;
   static const _tombstoneStorage = FlutterSecureStorage();
 
+  // Локальный фильтр удаленных ID (чтобы они заново не выгружались на сервер)
   static Future<Set<String>> _getTombstones() async {
     final raw = await _tombstoneStorage.read(key: 'deleted_items_tombstones');
     if (raw == null || raw.isEmpty) return {};
@@ -125,23 +128,30 @@ class DataSyncService {
       return false;
     }
   }
+
+  /// Полный запуск слушателей интернет-соединения и Realtime-событий Supabase
   static void startInternetListener() {
-    print('The automatic network listener and Realtime have been started.');
+    print('Автоматический слушатель сети и Realtime запущен.');
     
+    // Сразу пробуем синхронизироваться при запуске, если уже есть сеть
     _initSyncOnStartup();
 
     Connectivity().onConnectivityChanged.listen((List<ConnectivityResult> results) async {
+      // Проверяем, что список результатов не содержит только none (подключение есть)
       final hasConnection = results.any((result) => result != ConnectivityResult.none);
       
       if (hasConnection) {
+        // Небольшая задержка, чтобы сетевой стек успел стабилизироваться
         await Future.delayed(const Duration(seconds: 2));
         
         if (await _hasInternet()) {
           if (await CryptoEngine.initLocalKey()) {
+            // Сначала отправляем локальные офлайн-изменения на сервер, 
+            // а затем подтягиваем актуальные данные (без разрушения синхронизации)
             await sendAllDataToServer();
             await downloadAllDataFromServer();
           } else {
-            print('Failed to initialize the local key upon network appearance.');
+            print('Не удалось инициализировать локальный ключ при появлении сети.');
           }
         }
       }
@@ -150,19 +160,21 @@ class DataSyncService {
     subscribeToRealtimeUpdates();
   }
 
+  /// Вспомогательный метод для синхронизации при холодном старте приложения
   static Future<void> _initSyncOnStartup() async {
     try {
       if (await _hasInternet()) {
         if (await CryptoEngine.initLocalKey()) {
+          // При старте также сначала отправляем офлайн-накопленное, потом качаем
           await sendAllDataToServer();
           await downloadAllDataFromServer();
         }
       }
     } catch (e) {
-      print('Error during initial synchronization at startup: $e');
+      print('Ошибка при первичной синхронизации на старте: $e');
     }
   }
-
+  /// Подписка на изменения в бд Supabase (для синхронизации «на лету»)
   static void subscribeToRealtimeUpdates() {
     final user = _supabase.auth.currentUser;
     if (user == null || _realtimeChannel != null) return;
@@ -186,17 +198,18 @@ class DataSyncService {
         .subscribe();
   }
 
+  /// Двусторонняя безопасная синхронизация
   static Future<void> syncAll() async {
     if (isSyncing.value || !await _hasInternet()) return;
     try {
-      // Сначала merge с сервера (без затирания локальных целей), потом заливка локального.
       await downloadAllDataFromServer();
       await sendAllDataToServer();
     } catch (e) {
-      print('Two-way synchronization error: $e');
+      print('Ошибка двусторонней синхронизации: $e');
     }
   }
 
+  /// Метод удаления отдельной подзадачи цели с гарантией синхронизации
   static Future<void> deleteSubTaskFromGoal(GoalModel goal, String taskId) async {
     await _addTombstone(taskId);
     final tasks = await SecureGoalsStorageService.getGoalTasks(goal.id);
@@ -205,6 +218,7 @@ class DataSyncService {
     await uploadSingleRegularGoal(goal);
   }
 
+  /// Метод удаления задачи из планера с гарантией синхронизации
   static Future<void> deletePlannerTask(String taskId) async {
     await _addTombstone(taskId);
     final tasks = await SecurePlannerStorageService.getTasks();
@@ -248,9 +262,9 @@ class DataSyncService {
       goalMap['updated_at'] = DateTime.now().toIso8601String();
 
       await _supabase.from('regular_goals').upsert(goalMap);
-      print('goal ${goal.id} successfully loaded.');
+      print('Цель ${goal.id} успешно загружена.');
     } catch (e) {
-      print('Error loading target: $e');
+      print('Ошибка при загрузке цели: $e');
     }
   }
 
@@ -291,7 +305,7 @@ class DataSyncService {
 
       await _supabase.from('money_goals').upsert(mGoalMap);
     } catch (e) {
-      print('Error loading financial goal: $e');
+      print('Ошибка при загрузке финансовой цели: $e');
     }
   }
 
@@ -323,7 +337,7 @@ class DataSyncService {
       await CryptoEngine.saveLocalKey(Uint8List.fromList(dekBytes));
       return true;
     } catch (e) {
-      print('Encryption configuration error: $e');
+      print('Ошибка настройки шифрования: $e');
       return false;
     }
   }
@@ -345,7 +359,7 @@ class DataSyncService {
       final String encryptedDekPayload = cryptoResponse['encrypted_dek'];
 
       final payloadParts = encryptedDekPayload.split(':');
-      if (payloadParts.length != 2) throw Exception('Invalid key packet format');
+      if (payloadParts.length != 2) throw Exception('Неверный формат пакета ключа');
       
       final ivBase64 = payloadParts[0];
       final ciphertextBase64 = payloadParts[1];
@@ -360,7 +374,7 @@ class DataSyncService {
       await CryptoEngine.saveLocalKey(Uint8List.fromList(decryptedDekBytes));
       return true;
     } catch (e) {
-      print('Key recovery error: $e');
+      print('Ошибка восстановления ключа: $e');
       return false;
     }
   }
@@ -374,7 +388,7 @@ class DataSyncService {
 
     try {
       final username = await SecureStorageService.getMail();
-      if (username == null || username.isEmpty) throw Exception('Username not found');
+      if (username == null || username.isEmpty) throw Exception('Имя пользователя не найдено');
       final fakeEmail = '$username@mygoalsapp.com';
 
       await _supabase.auth.signInWithPassword(email: fakeEmail, password: oldPassword);
@@ -407,7 +421,7 @@ class DataSyncService {
 
       return true;
     } catch (e) {
-      print('Password change error: $e');
+      print('Ошибка смены пароля: $e');
       return false;
     }
   }
@@ -456,31 +470,6 @@ class DataSyncService {
     }
   }
 
-  static Future<void> uploadAvatarBytes(Uint8List fileBytes) async {
-    if (!await _hasInternet()) return;
-    final user = _supabase.auth.currentUser;
-    if (user == null) return;
-
-    try {
-      final key = await CryptoEngine._getOrLoadKey();
-      final iv = enc.IV.fromSecureRandom(12);
-      final encrypter = enc.Encrypter(enc.AES(key, mode: enc.AESMode.gcm));
-      final encryptedBytes = encrypter.encryptBytes(fileBytes, iv: iv).bytes;
-
-      final combinedBytes = BytesBuilder();
-      combinedBytes.add(iv.bytes);
-      combinedBytes.add(encryptedBytes);
-
-      await _supabase.storage.from('avatars').uploadBinary(
-        user.id,
-        combinedBytes.toBytes(),
-        fileOptions: const FileOptions(upsert: true),
-      );
-    } catch (e) {
-      print('Error uploading avatar bytes: $e');
-    }
-  }
-
   static Future<void> uploadAvatar(File avatarFile) async {
     if (!await _hasInternet()) return;
     final user = _supabase.auth.currentUser;
@@ -503,7 +492,7 @@ class DataSyncService {
         fileOptions: const FileOptions(upsert: true),
       );
     } catch (e) {
-      print('Error uploading avatar: $e');
+      print('Ошибка загрузки аватарки: $e');
     }
   }
 
@@ -525,12 +514,9 @@ class DataSyncService {
       
       final decryptedList = encrypter.decryptBytes(enc.Encrypted(Uint8List.fromList(ciphertextBytes)), iv: iv);
       
-      final bytes = Uint8List.fromList(decryptedList);
-      await SecureStorageService.saveAvatarBytes(bytes);
-      if (kIsWeb) return null;
       final directory = await getApplicationDocumentsDirectory();
       final localFile = File('${directory.path}/avatar.png');
-      await localFile.writeAsBytes(bytes);
+      await localFile.writeAsBytes(decryptedList);
       return localFile;
     } catch (e) {
       return null;
@@ -668,6 +654,7 @@ class DataSyncService {
         await _supabase.from('money_goals').upsert(moneyGoalsData);
       }
 
+      // СОХРАНЕН БЛОК ПЛАНЕРА ЗАДАЧ
       final plannerTasks = await SecurePlannerStorageService.getTasks();
       final filteredPlannerTasks = plannerTasks.where((t) => !tombstones.contains(t.id)).toList();
       
@@ -683,6 +670,7 @@ class DataSyncService {
         'updated_at': DateTime.now().toIso8601String(),
       });
 
+      // СОХРАНЕН БЛОК ИИ-ЧАТОВ
       final aiSessions = await SecureAiStorageService.getSessions();
       final aiSessionsJson = aiSessions.map((s) => s.toJson()).toList();
       final aiRawString = jsonEncode(aiSessionsJson);
@@ -698,7 +686,7 @@ class DataSyncService {
 
       await uploadStatistics();
     } catch (e) {
-      print('Sending error: $e');
+      print('Ошибка отправки: $e');
     } finally {
       isSyncing.value = false;
     }
@@ -725,15 +713,16 @@ class DataSyncService {
         await SecureStorageService.saveMail(profileResponse['username'] ?? '');
       }
 
+      // Синхронизация регулярных целей
       final regularResponse = await _supabase.from('regular_goals').select().eq('user_id', user.id);
       final localGoals = await SecureGoalsStorageService.getGoals();
 
       if (regularResponse != null) {
-        // Как у планировщика: пустой/неполный ответ сервера НЕ затирает локальное.
-        // Удаляем локально только tombstone (явное удаление пользователем).
+        final serverGoalIds = regularResponse.map((e) => e['id'].toString()).toSet();
+
         for (var localGoal in localGoals) {
-          if (tombstones.contains(localGoal.id)) {
-            await SecureGoalsStorageService.removeGoalLocally(localGoal.id);
+          if (!serverGoalIds.contains(localGoal.id) || tombstones.contains(localGoal.id)) {
+            await SecureGoalsStorageService.deleteGoal(localGoal.id);
           }
         }
 
@@ -785,7 +774,7 @@ class DataSyncService {
                   parsedTasks.add(task);
                 }
               } catch (e) {
-                print('TaskModel parsing error: $e');
+                print('Ошибка парсинга TaskModel: $e');
               }
             }
             await SecureGoalsStorageService.replaceGoalTasks(goal.id, parsedTasks);
@@ -793,13 +782,16 @@ class DataSyncService {
         }
       }
 
+      // Синхронизация денежных целей
       final moneyResponse = await _supabase.from('money_goals').select().eq('user_id', user.id);
       final localMoneyGoals = await SecureMoneyGoalsStorageService.getGoals();
 
       if (moneyResponse != null) {
+        final serverMoneyGoalIds = moneyResponse.map((e) => e['id'].toString()).toSet();
+
         for (var localMGoal in localMoneyGoals) {
-          if (tombstones.contains(localMGoal.id)) {
-            await SecureMoneyGoalsStorageService.removeGoalLocally(localMGoal.id);
+          if (!serverMoneyGoalIds.contains(localMGoal.id) || tombstones.contains(localMGoal.id)) {
+            await SecureMoneyGoalsStorageService.deleteGoal(localMGoal.id);
           }
         }
 
@@ -861,6 +853,7 @@ class DataSyncService {
         }
       }
 
+      // СОХРАНЕН БЛОК ЗАГРУЗКИ ПЛАНЕРА
       final plannerResponse = await _supabase
           .from('planner_data')
           .select()
@@ -892,6 +885,7 @@ class DataSyncService {
         }
       }
 
+      // СОХРАНЕН БЛОК ЗАГРУЗКИ ИИ-ЧАТОВ
       final aiResponse = await _supabase
           .from('ai_chats_data')
           .select()
@@ -921,36 +915,37 @@ class DataSyncService {
       await downloadAvatar();
       await downloadStatisticsFromServer();
     } catch (e) {
-      print('Decryption error: $e');
+      print('Ошибка дешифрования: $e');
     } finally {
       isSyncing.value = false;
     }
   }
 
+  // НАДЕЖНОЕ УДАЛЕНИЕ ЦЕЛЕЙ С СЕРВЕРА С ЗАЩИТОЙ
   static Future<void> deleteRegularGoalFromServer(String goalId) async {
     await _addTombstone(goalId);
-    await SecureGoalsStorageService.removeGoalLocally(goalId);
+    await SecureGoalsStorageService.deleteGoal(goalId);
 
     if (await _hasInternet()) {
       try {
         await _supabase.from('regular_goals').delete().eq('id', goalId);
         await _removeTombstone(goalId);
       } catch (e) {
-        print('Failed to remove the target from the server: $e');
+        print('Не удалось удалить цель с сервера: $e');
       }
     }
   }
 
   static Future<void> deleteMoneyGoalFromServer(String goalId) async {
     await _addTombstone(goalId);
-    await SecureMoneyGoalsStorageService.removeGoalLocally(goalId);
+    await SecureMoneyGoalsStorageService.deleteGoal(goalId);
 
     if (await _hasInternet()) {
       try {
         await _supabase.from('money_goals').delete().eq('id', goalId);
         await _removeTombstone(goalId);
       } catch (e) {
-        print('Failed to delete the financial goal from the server: $e');
+        print('Не удалось удалить финансовую цель с сервера: $e');
       }
     }
   }
@@ -978,7 +973,7 @@ class DataSyncService {
         });
       }
     } catch (e) {
-      print('Failed to load statistics: $e');
+      print('Не удалось загрузить статистику: $e');
     }
   }
 
@@ -1006,6 +1001,7 @@ class DataSyncService {
             final serverStats = StatisticsModel.fromJson(decodedJson);
             final localStats = await SecureStatisticsStorageService.getStats();
 
+            // Выбираем наиболее актуальные данные по дате последнего выполнения
             StatisticsModel finalStats;
             
             if (serverStats.lastCompletedDay == null) {
@@ -1013,10 +1009,13 @@ class DataSyncService {
             } else if (localStats.lastCompletedDay == null) {
               finalStats = serverStats;
             } else if (serverStats.lastCompletedDay!.isAfter(localStats.lastCompletedDay!)) {
+              // Данные на сервере новее
               finalStats = serverStats;
             } else if (localStats.lastCompletedDay!.isAfter(serverStats.lastCompletedDay!)) {
+              // Локальные данные новее
               finalStats = localStats;
             } else {
+              // Даты совпадают — берем максимальный стрейк
               finalStats = StatisticsModel(
                 streakDays: serverStats.streakDays > localStats.streakDays 
                     ? serverStats.streakDays 
@@ -1030,9 +1029,7 @@ class DataSyncService {
         }
       }
     } catch (e) {
-      print('Failed to download statistics: $e');
+      print('Не удалось скачать статистику: $e');
     }
   }
 }
-
-// this code was written by maksy

@@ -11,6 +11,8 @@ import 'package:wave/storage/secure.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:image_cropper/image_cropper.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:encrypt/encrypt.dart' as enc;
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 class ProfilePage extends StatefulWidget {
   const ProfilePage({super.key});
@@ -147,6 +149,36 @@ class _ProfilePageState extends State<ProfilePage> {
       isEditingEmail = false;
     }
   }
+
+  /// Web/PWA: тот же формат, что DataSyncService.uploadAvatar, без правок sync-файла.
+  Future<void> _uploadAvatarBytesForWeb(Uint8List fileBytes) async {
+    try {
+      final user = Supabase.instance.client.auth.currentUser;
+      if (user == null) return;
+
+      const dekStorageKey = 'ws_1_0_clean_dek';
+      final base64Key = await const FlutterSecureStorage().read(key: dekStorageKey);
+      if (base64Key == null || base64Key.isEmpty) return;
+
+      final key = enc.Key.fromBase64(base64Key);
+      final iv = enc.IV.fromSecureRandom(12);
+      final encrypter = enc.Encrypter(enc.AES(key, mode: enc.AESMode.gcm));
+      final encryptedBytes = encrypter.encryptBytes(fileBytes, iv: iv).bytes;
+
+      final combinedBytes = BytesBuilder();
+      combinedBytes.add(iv.bytes);
+      combinedBytes.add(encryptedBytes);
+
+      await Supabase.instance.client.storage.from('avatars').uploadBinary(
+        user.id,
+        combinedBytes.toBytes(),
+        fileOptions: const FileOptions(upsert: true),
+      );
+    } catch (e) {
+      debugPrint('Web avatar upload error: $e');
+    }
+  }
+
   Future<void> pickImage() async {
     if (isPickingImage) return;
     setState(() => isPickingImage = true);
@@ -169,7 +201,8 @@ class _ProfilePageState extends State<ProfilePage> {
       if (kIsWeb) {
         final bytes = await pickedFile.readAsBytes();
         await SecureStorageService.saveAvatarBytes(bytes);
-        await DataSyncService.uploadAvatarBytes(bytes);
+        // uploadAvatarBytes нет в sync — грузим байты тут, sync не трогаем
+        await _uploadAvatarBytesForWeb(bytes);
         if (!mounted) return;
         setState(() {
           avatarBytes = bytes;
