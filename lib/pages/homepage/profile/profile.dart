@@ -1,6 +1,8 @@
 import 'dart:io' show File;
+import 'dart:typed_data';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_inset_shadow/flutter_inset_shadow.dart' as inset;
 import 'package:wave/generated/l10n.dart';
 import 'package:wave/pages/authpage.dart';
@@ -29,6 +31,7 @@ class _ProfilePageState extends State<ProfilePage> {
   final FocusNode usernameFocusNode = FocusNode();
   final FocusNode emailFocusNode = FocusNode();
   File? profileImage;
+  Uint8List? avatarBytes;
 
   @override
   void initState() {
@@ -147,22 +150,38 @@ class _ProfilePageState extends State<ProfilePage> {
   Future<void> pickImage() async {
     if (isPickingImage) return;
     setState(() => isPickingImage = true);
-    
+
     try {
       final picker = ImagePicker();
       final pickedFile = await picker.pickImage(
         source: ImageSource.gallery,
-        imageQuality: 80,
+        imageQuality: 85,
+        maxWidth: 1024,
+        maxHeight: 1024,
       );
 
       if (pickedFile == null) {
-        setState(() => isPickingImage = false);
+        return;
+      }
+
+      // iOS Safari / PWA: image_cropper часто ломает выбор (нет Web/IOS UI) —
+      // берём фото как есть. На Android/iOS-native — квадратный кроп.
+      if (kIsWeb) {
+        final bytes = await pickedFile.readAsBytes();
+        await SecureStorageService.saveAvatarBytes(bytes);
+        await DataSyncService.uploadAvatarBytes(bytes);
+        if (!mounted) return;
+        setState(() {
+          avatarBytes = bytes;
+          profileImage = null;
+        });
         return;
       }
 
       final croppedFile = await ImageCropper().cropImage(
         sourcePath: pickedFile.path,
         compressQuality: 90,
+        aspectRatio: const CropAspectRatio(ratioX: 1, ratioY: 1),
         uiSettings: [
           AndroidUiSettings(
             toolbarTitle: S.of(context).rdkt,
@@ -173,25 +192,34 @@ class _ProfilePageState extends State<ProfilePage> {
               CropAspectRatioPreset.square,
             ],
           ),
+          IOSUiSettings(
+            title: S.of(context).rdkt,
+            aspectRatioLockEnabled: true,
+            resetAspectRatioEnabled: false,
+            aspectRatioPresets: [
+              CropAspectRatioPreset.square,
+            ],
+          ),
         ],
       );
-      
+
       if (croppedFile == null) {
-        setState(() => isPickingImage = false);
         return;
       }
       final savedAvatar = await SecureStorageService.saveLocalAvatar(croppedFile.path);
 
       if (savedAvatar != null) {
         await DataSyncService.uploadAvatar(savedAvatar);
+        final bytes = await savedAvatar.readAsBytes();
+        await SecureStorageService.saveAvatarBytes(bytes);
 
         if (!mounted) return;
         await FileImage(savedAvatar).evict();
         setState(() {
           profileImage = savedAvatar;
+          avatarBytes = bytes;
         });
       }
-      
     } catch (e) {
       debugPrint("Error selecting/cropping the image: $e");
     } finally {
@@ -206,6 +234,7 @@ class _ProfilePageState extends State<ProfilePage> {
     final mail = await SecureStorageService.getMail();
 
     final avatarFile = await SecureStorageService.getLocalAvatar();
+    final bytes = await SecureStorageService.getAvatarBytes();
 
     setState(() {
       usrnm = name ?? '';
@@ -213,6 +242,7 @@ class _ProfilePageState extends State<ProfilePage> {
       usernameController.text = usrnm;
       emailController.text = ml;
       profileImage = avatarFile;
+      avatarBytes = bytes;
     });
   }
 
@@ -229,7 +259,7 @@ class _ProfilePageState extends State<ProfilePage> {
               child: Column(
                 children: [
                   Container(
-                    key: ValueKey(profileImage != null ? profileImage!.lengthSync() : 0),
+                    key: ValueKey(profileImage != null ? profileImage!.lengthSync() : (avatarBytes?.length ?? 0)),
                     width: 200,
                     height: 200,
                     decoration: inset.BoxDecoration(
@@ -240,7 +270,12 @@ class _ProfilePageState extends State<ProfilePage> {
                               image: FileImage(profileImage!),
                               fit: BoxFit.cover,
                             )
-                          : null,
+                          : avatarBytes != null
+                              ? DecorationImage(
+                                  image: MemoryImage(avatarBytes!),
+                                  fit: BoxFit.cover,
+                                )
+                              : null,
                       boxShadow: [
                         inset.BoxShadow(
                           color: Theme.of(context).shadowColor,
@@ -250,7 +285,7 @@ class _ProfilePageState extends State<ProfilePage> {
                         ),
                       ],
                     ),
-                    child: profileImage == null
+                    child: profileImage == null && avatarBytes == null
                         ? const Icon(
                             Icons.person,
                             size: 100,
@@ -371,6 +406,7 @@ class _ProfilePageState extends State<ProfilePage> {
                               child: isEditingUsername
                                   ? TextField(
                                       controller: usernameController,
+                                      textCapitalization: TextCapitalization.sentences,
                                       focusNode: usernameFocusNode,
                                       autofocus: true,
                                       textAlign: TextAlign.center,

@@ -456,6 +456,31 @@ class DataSyncService {
     }
   }
 
+  static Future<void> uploadAvatarBytes(Uint8List fileBytes) async {
+    if (!await _hasInternet()) return;
+    final user = _supabase.auth.currentUser;
+    if (user == null) return;
+
+    try {
+      final key = await CryptoEngine._getOrLoadKey();
+      final iv = enc.IV.fromSecureRandom(12);
+      final encrypter = enc.Encrypter(enc.AES(key, mode: enc.AESMode.gcm));
+      final encryptedBytes = encrypter.encryptBytes(fileBytes, iv: iv).bytes;
+
+      final combinedBytes = BytesBuilder();
+      combinedBytes.add(iv.bytes);
+      combinedBytes.add(encryptedBytes);
+
+      await _supabase.storage.from('avatars').uploadBinary(
+        user.id,
+        combinedBytes.toBytes(),
+        fileOptions: const FileOptions(upsert: true),
+      );
+    } catch (e) {
+      print('Error uploading avatar bytes: $e');
+    }
+  }
+
   static Future<void> uploadAvatar(File avatarFile) async {
     if (!await _hasInternet()) return;
     final user = _supabase.auth.currentUser;
@@ -500,9 +525,12 @@ class DataSyncService {
       
       final decryptedList = encrypter.decryptBytes(enc.Encrypted(Uint8List.fromList(ciphertextBytes)), iv: iv);
       
+      final bytes = Uint8List.fromList(decryptedList);
+      await SecureStorageService.saveAvatarBytes(bytes);
+      if (kIsWeb) return null;
       final directory = await getApplicationDocumentsDirectory();
       final localFile = File('${directory.path}/avatar.png');
-      await localFile.writeAsBytes(decryptedList);
+      await localFile.writeAsBytes(bytes);
       return localFile;
     } catch (e) {
       return null;
