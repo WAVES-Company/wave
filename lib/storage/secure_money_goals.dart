@@ -22,9 +22,7 @@ class SecureMoneyGoalsStorageService {
       key: moneyGoalsKey, 
       value: jsonEncode(goals.map((g) => jsonEncode(g.toJson())).toList()),
     );
-    if (!DataSyncService.isSyncing.value) {
-      DataSyncService.uploadSingleMoneyGoal(goal);
-    }
+    DataSyncService.uploadSingleMoneyGoal(goal);
   }
 
   static Future<List<MoneyGoalModel>> getGoals() async {
@@ -40,7 +38,7 @@ class SecureMoneyGoalsStorageService {
     if (index != -1) {
       goals[index] = updatedGoal;
       await _storage.write(key: moneyGoalsKey, value: jsonEncode(goals.map((g) => jsonEncode(g.toJson())).toList()));
-      DataSyncService.sendAllDataToServer();
+      DataSyncService.uploadSingleMoneyGoal(updatedGoal);
     }
   }
 
@@ -70,7 +68,9 @@ class SecureMoneyGoalsStorageService {
     history.insert(0, entry);
     final trimmed = history.take(5).toList();
     await _storage.write(key: 'money_history_$goalId', value: jsonEncode(trimmed.map((e) => e.toJson()).toList()));
-    DataSyncService.sendAllDataToServer();
+    final goals = await getGoals();
+    final g = goals.where((x) => x.id == goalId);
+    if (g.isNotEmpty) DataSyncService.uploadSingleMoneyGoal(g.first);
   }
 }
 

@@ -24,9 +24,7 @@ class SecureGoalsStorageService {
       key: goalsKey, 
       value: jsonEncode(goals.map((g) => jsonEncode(g.toJson())).toList()),
     );
-    if (!DataSyncService.isSyncing.value) {
-      DataSyncService.uploadSingleRegularGoal(goal);
-    }
+    DataSyncService.uploadSingleRegularGoal(goal);
   }
 
   static Future<void> updateGoal(GoalModel updatedGoal) async {
@@ -35,7 +33,7 @@ class SecureGoalsStorageService {
     if (index != -1) {
       goals[index] = updatedGoal;
       await _storage.write(key: goalsKey, value: jsonEncode(goals.map((g) => jsonEncode(g.toJson())).toList()));
-      if (!DataSyncService.isSyncing.value) { DataSyncService.sendAllDataToServer(); }
+      DataSyncService.uploadSingleRegularGoal(updatedGoal);
     }
   }
 
@@ -76,7 +74,9 @@ class SecureGoalsStorageService {
     final tasksJson = prefs.getStringList('goal_tasks_$goalId') ?? [];
     tasksJson.add(jsonEncode(task.toJson()));
     await prefs.setStringList('goal_tasks_$goalId', tasksJson);
-    if (!DataSyncService.isSyncing.value) { DataSyncService.sendAllDataToServer(); }
+    final goals = await getGoals();
+    final g = goals.where((x) => x.id == goalId);
+    if (g.isNotEmpty) DataSyncService.uploadSingleRegularGoal(g.first);
   }
 
   static Future<void> replaceGoalTasks(String goalId, List<TaskModel> tasks) async {
@@ -92,7 +92,9 @@ class SecureGoalsStorageService {
     if (index != -1) {
       tasksJson[index] = jsonEncode(task.toJson());
       await prefs.setStringList('goal_tasks_$goalId', tasksJson);
-      if (!DataSyncService.isSyncing.value) { DataSyncService.sendAllDataToServer(); } 
+      final goals = await getGoals();
+      final g = goals.where((x) => x.id == goalId);
+      if (g.isNotEmpty) DataSyncService.uploadSingleRegularGoal(g.first);
     }
   }
 
@@ -101,7 +103,9 @@ class SecureGoalsStorageService {
     final tasksJson = prefs.getStringList('goal_tasks_$goalId') ?? [];
     tasksJson.removeWhere((t) => jsonDecode(t)['id'] == taskId);
     await prefs.setStringList('goal_tasks_$goalId', tasksJson);
-    if (!DataSyncService.isSyncing.value) { DataSyncService.sendAllDataToServer(); } 
+    final goals = await getGoals();
+    final g = goals.where((x) => x.id == goalId);
+    if (g.isNotEmpty) DataSyncService.uploadSingleRegularGoal(g.first);
   }
 }
 

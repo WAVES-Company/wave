@@ -96,6 +96,7 @@ class CryptoEngine {
 class DataSyncService {
   static final _supabase = Supabase.instance.client;
   static final ValueNotifier<bool> isSyncing = ValueNotifier<bool>(false);
+  static bool _pendingSendAll = false;
   static RealtimeChannel? _realtimeChannel;
   static const _tombstoneStorage = FlutterSecureStorage();
 
@@ -600,7 +601,10 @@ class DataSyncService {
     if (!await _hasInternet()) return; 
     final user = _supabase.auth.currentUser;
     if (user == null) return;
-    if (isSyncing.value) return;
+    if (isSyncing.value) {
+      _pendingSendAll = true;
+      return;
+    }
 
     isSyncing.value = true;
     final tombstones = await _getTombstones();
@@ -744,6 +748,10 @@ class DataSyncService {
       print('Sending error: $e');
     } finally {
       isSyncing.value = false;
+      if (_pendingSendAll) {
+        _pendingSendAll = false;
+        await sendAllDataToServer();
+      }
     }
   }
 
@@ -977,12 +985,15 @@ class DataSyncService {
 
       await downloadAvatar();
       await downloadStatisticsFromServer();
-      // После merge догружаем локальный ежедневник, если он новее/не на сервере.
-      await uploadPlannerData();
     } catch (e) {
       print('Decryption error: $e');
     } finally {
       isSyncing.value = false;
+      // Только отложенная заливка (не каждый раз — иначе цикл с realtime).
+      if (_pendingSendAll) {
+        _pendingSendAll = false;
+        await sendAllDataToServer();
+      }
     }
   }
 
