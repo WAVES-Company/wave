@@ -22,7 +22,9 @@ class SecureMoneyGoalsStorageService {
       key: moneyGoalsKey, 
       value: jsonEncode(goals.map((g) => jsonEncode(g.toJson())).toList()),
     );
-    DataSyncService.sendAllDataToServer();
+    if (!DataSyncService.isSyncing.value) {
+      DataSyncService.uploadSingleMoneyGoal(goal);
+    }
   }
 
   static Future<List<MoneyGoalModel>> getGoals() async {

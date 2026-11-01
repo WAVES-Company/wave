@@ -138,8 +138,8 @@ class DataSyncService {
         
         if (await _hasInternet()) {
           if (await CryptoEngine.initLocalKey()) {
-            await sendAllDataToServer();
             await downloadAllDataFromServer();
+            await sendAllDataToServer();
           } else {
             print('Failed to initialize the local key upon network appearance.');
           }
@@ -154,8 +154,8 @@ class DataSyncService {
     try {
       if (await _hasInternet()) {
         if (await CryptoEngine.initLocalKey()) {
-          await sendAllDataToServer();
           await downloadAllDataFromServer();
+          await sendAllDataToServer();
         }
       }
     } catch (e) {
@@ -571,6 +571,7 @@ class DataSyncService {
     if (!await _hasInternet()) return; 
     final user = _supabase.auth.currentUser;
     if (user == null) return;
+    if (isSyncing.value) return;
 
     isSyncing.value = true;
     final tombstones = await _getTombstones();
@@ -583,15 +584,23 @@ class DataSyncService {
 
       final localName = await SecureStorageService.getName() ?? '';
       final localUsername = await SecureStorageService.getMail() ?? '';
-      
-      final encryptedNameData = await CryptoEngine.encryptString(localName);
 
-      await _supabase.from('profiles').upsert({
-        'id': user.id,
-        'username': localUsername, 
-        'name': '${encryptedNameData['iv']}:${encryptedNameData['ciphertext']}', 
-        'updated_at': DateTime.now().toIso8601String(),
-      });
+      // Не затираем серверный профиль пустыми локальными полями (после logout/clear).
+      if (localUsername.isNotEmpty || localName.isNotEmpty) {
+        final encryptedNameData = await CryptoEngine.encryptString(localName);
+        final profileMap = <String, dynamic>{
+          'id': user.id,
+          'updated_at': DateTime.now().toIso8601String(),
+        };
+        if (localUsername.isNotEmpty) {
+          profileMap['username'] = localUsername;
+        }
+        if (localName.isNotEmpty) {
+          profileMap['name'] =
+              '${encryptedNameData['iv']}:${encryptedNameData['ciphertext']}';
+        }
+        await _supabase.from('profiles').upsert(profileMap);
+      }
 
       final regularGoals = await SecureGoalsStorageService.getGoals();
       final List<Map<String, dynamic>> regularGoalsData = [];
@@ -670,31 +679,36 @@ class DataSyncService {
 
       final plannerTasks = await SecurePlannerStorageService.getTasks();
       final filteredPlannerTasks = plannerTasks.where((t) => !tombstones.contains(t.id)).toList();
-      
-      final plannerTasksJson = filteredPlannerTasks.map((t) => t.toJson()).toList();
-      final plannerTasksRawString = jsonEncode(plannerTasksJson);
-      final encPlannerTasks = await CryptoEngine.encryptString(plannerTasksRawString);
 
-      await _supabase.from('planner_data').upsert({
-        'user_id': user.id,
-        'username': localUsername,
-        'tasks': encPlannerTasks['ciphertext'],
-        'iv': encPlannerTasks['iv'],
-        'updated_at': DateTime.now().toIso8601String(),
-      });
+      // Пустой локальный планировщик не затирает сервер (типичный случай после clear/logout).
+      if (filteredPlannerTasks.isNotEmpty) {
+        final plannerTasksJson = filteredPlannerTasks.map((t) => t.toJson()).toList();
+        final plannerTasksRawString = jsonEncode(plannerTasksJson);
+        final encPlannerTasks = await CryptoEngine.encryptString(plannerTasksRawString);
+
+        await _supabase.from('planner_data').upsert({
+          'user_id': user.id,
+          'username': localUsername,
+          'tasks': encPlannerTasks['ciphertext'],
+          'iv': encPlannerTasks['iv'],
+          'updated_at': DateTime.now().toIso8601String(),
+        });
+      }
 
       final aiSessions = await SecureAiStorageService.getSessions();
-      final aiSessionsJson = aiSessions.map((s) => s.toJson()).toList();
-      final aiRawString = jsonEncode(aiSessionsJson);
-      final encAiChats = await CryptoEngine.encryptString(aiRawString);
+      if (aiSessions.isNotEmpty) {
+        final aiSessionsJson = aiSessions.map((s) => s.toJson()).toList();
+        final aiRawString = jsonEncode(aiSessionsJson);
+        final encAiChats = await CryptoEngine.encryptString(aiRawString);
 
-      await _supabase.from('ai_chats_data').upsert({
-        'user_id': user.id,
-        'username': localUsername,
-        'chats': encAiChats['ciphertext'],
-        'iv': encAiChats['iv'],
-        'updated_at': DateTime.now().toIso8601String(),
-      });
+        await _supabase.from('ai_chats_data').upsert({
+          'user_id': user.id,
+          'username': localUsername,
+          'chats': encAiChats['ciphertext'],
+          'iv': encAiChats['iv'],
+          'updated_at': DateTime.now().toIso8601String(),
+        });
+      }
 
       await uploadStatistics();
     } catch (e) {
@@ -714,15 +728,29 @@ class DataSyncService {
 
     try {
       final profileResponse = await _supabase.from('profiles').select().eq('id', user.id).maybeSingle();
-      if (profileResponse != null && profileResponse['name'] != null) {
-        final String nameField = profileResponse['name'];
-        final parts = nameField.split(':');
-        
-        if (parts.length == 2) {
-          final decryptedName = await CryptoEngine.decryptString(parts[1], parts[0]);
-          await SecureStorageService.saveName(decryptedName);
+      if (profileResponse != null) {
+        final username = (profileResponse['username'] ?? '').toString();
+        if (username.isNotEmpty) {
+          await SecureStorageService.saveMail(username);
         }
-        await SecureStorageService.saveMail(profileResponse['username'] ?? '');
+        final nameField = profileResponse['name'];
+        if (nameField != null) {
+          try {
+            final String raw = nameField.toString();
+            final parts = raw.split(':');
+            if (parts.length == 2 && parts[0].isNotEmpty && parts[1].isNotEmpty) {
+              final decryptedName = await CryptoEngine.decryptString(parts[1], parts[0]);
+              if (decryptedName.isNotEmpty) {
+                await SecureStorageService.saveName(decryptedName);
+              }
+            } else if (raw.isNotEmpty) {
+              // Старый plaintext name с регистрации
+              await SecureStorageService.saveName(raw);
+            }
+          } catch (e) {
+            print('Profile name decrypt skipped: $e');
+          }
+        }
       }
 
       final regularResponse = await _supabase.from('regular_goals').select().eq('user_id', user.id);

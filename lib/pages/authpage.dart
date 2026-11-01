@@ -91,8 +91,6 @@ class _AuthPageState extends State<AuthPage> {
           }
 
           await DataSyncService.downloadAllDataFromServer();
-          // После merge заливаем локальные цели, которых не было на сервере.
-          await DataSyncService.sendAllDataToServer();
           try {
             final userId = response.user!.id;
             final profileData = await Supabase.instance.client
