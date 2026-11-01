@@ -8,29 +8,38 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:encrypt/encrypt.dart' as enc;
 import 'package:cryptography/cryptography.dart';
+import 'package:wave/storage/model/ai_chat_model.dart';
 import 'package:wave/storage/model/goal_model.dart';
 import 'package:wave/storage/model/money_goal_model.dart';
 import 'package:wave/storage/model/money_history_goal_model.dart';
 import 'package:wave/storage/model/planner_model.dart';
+import 'package:wave/storage/model/statistics_model.dart';
 import 'package:wave/storage/secure.dart';
+import 'package:wave/storage/secure_ai.dart';
 import 'package:wave/storage/secure_goals.dart';
 import 'package:wave/storage/secure_money_goals.dart';
 import 'package:wave/storage/secure_planner.dart';
 import 'package:wave/pages/homepage/goals/regulargoal/regulargoalPage.dart';
+import 'package:wave/storage/secure_statistics.dart';
 
 class CryptoEngine {
   static const _storage = FlutterSecureStorage();
   static const _dekStorageKey = 'ws_1_0_clean_dek';
   static enc.Key? _cachedKey;
+  static Future<enc.Key> _getOrLoadKey() async {
+    if (_cachedKey != null) return _cachedKey!;
+    final base64Key = await _storage.read(key: _dekStorageKey);
+    if (base64Key != null) {
+      _cachedKey = enc.Key.fromBase64(base64Key);
+      return _cachedKey!;
+    }
+    throw Exception('Encryption key (DEK) not found on the device!');
+  }
 
   static Future<bool> initLocalKey() async {
     try {
-      final base64Key = await _storage.read(key: _dekStorageKey);
-      if (base64Key != null) {
-        _cachedKey = enc.Key.fromBase64(base64Key);
-        return true;
-      }
-      return false;
+      await _getOrLoadKey();
+      return true;
     } catch (_) {
       return false;
     }
@@ -60,12 +69,11 @@ class CryptoEngine {
     return Uint8List.fromList(keyBytes);
   }
 
-  static Map<String, String> encryptString(String plainText) {
-    if (_cachedKey == null) throw Exception('Encryption key not initialized!');
-
+  static Future<Map<String, String>> encryptString(String plainText) async {
+    final key = await _getOrLoadKey();
     final textToEncrypt = plainText.isEmpty ? " " : plainText;
     final iv = enc.IV.fromSecureRandom(12); 
-    final encrypter = enc.Encrypter(enc.AES(_cachedKey!, mode: enc.AESMode.gcm));
+    final encrypter = enc.Encrypter(enc.AES(key, mode: enc.AESMode.gcm));
     final encrypted = encrypter.encrypt(textToEncrypt, iv: iv);
 
     return {
@@ -74,12 +82,11 @@ class CryptoEngine {
     };
   }
 
-  static String decryptString(String ciphertextBase64, String ivBase64) {
-    if (_cachedKey == null) throw Exception('Encryption key not initialized!');
+  static Future<String> decryptString(String ciphertextBase64, String ivBase64) async {
     if (ciphertextBase64.isEmpty || ivBase64.isEmpty) return '';
-    
+    final key = await _getOrLoadKey();
     final iv = enc.IV.fromBase64(ivBase64);
-    final encrypter = enc.Encrypter(enc.AES(_cachedKey!, mode: enc.AESMode.gcm));
+    final encrypter = enc.Encrypter(enc.AES(key, mode: enc.AESMode.gcm));
     
     final decrypted = encrypter.decrypt64(ciphertextBase64, iv: iv);
     return decrypted == " " ? "" : decrypted;
@@ -89,6 +96,26 @@ class CryptoEngine {
 class DataSyncService {
   static final _supabase = Supabase.instance.client;
   static final ValueNotifier<bool> isSyncing = ValueNotifier<bool>(false);
+  static RealtimeChannel? _realtimeChannel;
+  static const _tombstoneStorage = FlutterSecureStorage();
+
+  static Future<Set<String>> _getTombstones() async {
+    final raw = await _tombstoneStorage.read(key: 'deleted_items_tombstones');
+    if (raw == null || raw.isEmpty) return {};
+    return Set<String>.from(jsonDecode(raw));
+  }
+
+  static Future<void> _addTombstone(String id) async {
+    final tombstones = await _getTombstones();
+    tombstones.add(id);
+    await _tombstoneStorage.write(key: 'deleted_items_tombstones', value: jsonEncode(tombstones.toList()));
+  }
+
+  static Future<void> _removeTombstone(String id) async {
+    final tombstones = await _getTombstones();
+    tombstones.remove(id);
+    await _tombstoneStorage.write(key: 'deleted_items_tombstones', value: jsonEncode(tombstones.toList()));
+  }
 
   static Future<bool> _hasInternet() async {
     try {
@@ -98,19 +125,98 @@ class DataSyncService {
       return false;
     }
   }
-
   static void startInternetListener() {
-    print('Automated internet listener started.');
+    print('The automatic network listener and Realtime have been started.');
+    
+    _initSyncOnStartup();
+
     Connectivity().onConnectivityChanged.listen((List<ConnectivityResult> results) async {
-      if (results.isNotEmpty && results.first != ConnectivityResult.none) {
-        if (await CryptoEngine.initLocalKey()) {
-          await sendAllDataToServer();
+      final hasConnection = results.any((result) => result != ConnectivityResult.none);
+      
+      if (hasConnection) {
+        await Future.delayed(const Duration(seconds: 2));
+        
+        if (await _hasInternet()) {
+          if (await CryptoEngine.initLocalKey()) {
+            await sendAllDataToServer();
+            await downloadAllDataFromServer();
+          } else {
+            print('Failed to initialize the local key upon network appearance.');
+          }
         }
       }
     });
+
+    subscribeToRealtimeUpdates();
+  }
+
+  static Future<void> _initSyncOnStartup() async {
+    try {
+      if (await _hasInternet()) {
+        if (await CryptoEngine.initLocalKey()) {
+          await sendAllDataToServer();
+          await downloadAllDataFromServer();
+        }
+      }
+    } catch (e) {
+      print('Error during initial synchronization at startup: $e');
+    }
+  }
+
+  static void subscribeToRealtimeUpdates() {
+    final user = _supabase.auth.currentUser;
+    if (user == null || _realtimeChannel != null) return;
+
+    _realtimeChannel = _supabase
+        .channel('public:app_sync')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'user_id',
+            value: user.id,
+          ),
+          callback: (payload) async {
+            if (!isSyncing.value && await CryptoEngine.initLocalKey()) {
+              await downloadAllDataFromServer();
+            }
+          },
+        )
+        .subscribe();
+  }
+
+  static Future<void> syncAll() async {
+    if (isSyncing.value || !await _hasInternet()) return;
+    try {
+      // Сначала merge с сервера (без затирания локальных целей), потом заливка локального.
+      await downloadAllDataFromServer();
+      await sendAllDataToServer();
+    } catch (e) {
+      print('Two-way synchronization error: $e');
+    }
+  }
+
+  static Future<void> deleteSubTaskFromGoal(GoalModel goal, String taskId) async {
+    await _addTombstone(taskId);
+    final tasks = await SecureGoalsStorageService.getGoalTasks(goal.id);
+    tasks.removeWhere((t) => t.id == taskId);
+    await SecureGoalsStorageService.replaceGoalTasks(goal.id, tasks);
+    await uploadSingleRegularGoal(goal);
+  }
+
+  static Future<void> deletePlannerTask(String taskId) async {
+    await _addTombstone(taskId);
+    final tasks = await SecurePlannerStorageService.getTasks();
+    tasks.removeWhere((t) => t.id == taskId);
+    await SecurePlannerStorageService.replaceAllTasks(tasks);
+    await sendAllDataToServer();
   }
 
   static Future<void> uploadSingleRegularGoal(GoalModel goal) async {
+    final tombstones = await _getTombstones();
+    if (tombstones.contains(goal.id)) return;
+
     if (!await _hasInternet()) return;
     final user = _supabase.auth.currentUser;
     if (user == null) return;
@@ -118,15 +224,16 @@ class DataSyncService {
     try {
       final localUsername = await SecureStorageService.getMail() ?? '';
       final tasks = await SecureGoalsStorageService.getGoalTasks(goal.id);
-      final tasksJson = tasks.map((t) => t.toJson()).toList();
+      final filteredTasks = tasks.where((t) => !tombstones.contains(t.id)).toList();
+      final tasksJson = filteredTasks.map((t) => t.toJson()).toList();
       final tasksRawString = jsonEncode(tasksJson);
 
-      final encName = CryptoEngine.encryptString(goal.name);
-      final encTasks = CryptoEngine.encryptString(tasksRawString);
-      final encEmoji = CryptoEngine.encryptString(goal.emoji);
-      final encDate = CryptoEngine.encryptString(goal.date);
-      final encProgress = CryptoEngine.encryptString(goal.progress.toString());
-      final encPinned = CryptoEngine.encryptString(goal.pinned.toString());
+      final encName = await CryptoEngine.encryptString(goal.name);
+      final encTasks = await CryptoEngine.encryptString(tasksRawString);
+      final encEmoji = await CryptoEngine.encryptString(goal.emoji);
+      final encDate = await CryptoEngine.encryptString(goal.date);
+      final encProgress = await CryptoEngine.encryptString(goal.progress.toString());
+      final encPinned = await CryptoEngine.encryptString(goal.pinned.toString());
 
       final goalMap = goal.toSupabaseJson(user.id, localUsername);
       
@@ -141,13 +248,16 @@ class DataSyncService {
       goalMap['updated_at'] = DateTime.now().toIso8601String();
 
       await _supabase.from('regular_goals').upsert(goalMap);
-      print('Standard goal ${goal.id} has been successfully synchronized individually.');
+      print('goal ${goal.id} successfully loaded.');
     } catch (e) {
-      print('Point-targeting error for a standard target: $e');
+      print('Error loading target: $e');
     }
   }
 
   static Future<void> uploadSingleMoneyGoal(MoneyGoalModel mGoal) async {
+    final tombstones = await _getTombstones();
+    if (tombstones.contains(mGoal.id)) return;
+
     if (!await _hasInternet()) return;
     final user = _supabase.auth.currentUser;
     if (user == null) return;
@@ -158,13 +268,13 @@ class DataSyncService {
       final historyJson = history.map((e) => e.toJson()).toList();
       final historyRawString = jsonEncode(historyJson);
 
-      final encCurrent = CryptoEngine.encryptString(mGoal.currentAmount.toString());
-      final encTarget = CryptoEngine.encryptString(mGoal.targetAmount.toString());
-      final encProgress = CryptoEngine.encryptString(mGoal.progress.toString());
-      final encHistory = CryptoEngine.encryptString(historyRawString);
-      final encCurrency = CryptoEngine.encryptString(mGoal.currency);
-      final encTargetDate = CryptoEngine.encryptString(mGoal.targetDate);
-      final encPinned = CryptoEngine.encryptString(mGoal.pinned.toString());
+      final encCurrent = await CryptoEngine.encryptString(mGoal.currentAmount.toString());
+      final encTarget = await CryptoEngine.encryptString(mGoal.targetAmount.toString());
+      final encProgress = await CryptoEngine.encryptString(mGoal.progress.toString());
+      final encHistory = await CryptoEngine.encryptString(historyRawString);
+      final encCurrency = await CryptoEngine.encryptString(mGoal.currency);
+      final encTargetDate = await CryptoEngine.encryptString(mGoal.targetDate);
+      final encPinned = await CryptoEngine.encryptString(mGoal.pinned.toString());
 
       final mGoalMap = mGoal.toSupabaseJson(user.id, localUsername, history); 
       
@@ -180,9 +290,8 @@ class DataSyncService {
       mGoalMap['updated_at'] = DateTime.now().toIso8601String();
 
       await _supabase.from('money_goals').upsert(mGoalMap);
-      print('Financial goal ${mGoal.id} has been successfully synchronized individually.');
     } catch (e) {
-      print('Error in targeted money transfer: $e');
+      print('Error loading financial goal: $e');
     }
   }
 
@@ -191,7 +300,6 @@ class DataSyncService {
     if (user == null) return false;
 
     try {
-      print('Generating a crypto profile for a new user...');
       final secureRandom = enc.IV.fromSecureRandom(16);
       final saltBase64 = secureRandom.base64;
       final randomDek = enc.Key.fromSecureRandom(32);
@@ -215,7 +323,7 @@ class DataSyncService {
       await CryptoEngine.saveLocalKey(Uint8List.fromList(dekBytes));
       return true;
     } catch (e) {
-      print('Failed to configure encryption during registration: $e');
+      print('Encryption configuration error: $e');
       return false;
     }
   }
@@ -225,7 +333,6 @@ class DataSyncService {
     if (user == null) return false;
 
     try {
-      print('Restoring user crypto-profile...');
       final cryptoResponse = await _supabase
         .from('user_crypto_profiles')
         .select()
@@ -238,7 +345,7 @@ class DataSyncService {
       final String encryptedDekPayload = cryptoResponse['encrypted_dek'];
 
       final payloadParts = encryptedDekPayload.split(':');
-      if (payloadParts.length != 2) throw Exception('Invalid crypto-packet format');
+      if (payloadParts.length != 2) throw Exception('Invalid key packet format');
       
       final ivBase64 = payloadParts[0];
       final ciphertextBase64 = payloadParts[1];
@@ -253,7 +360,7 @@ class DataSyncService {
       await CryptoEngine.saveLocalKey(Uint8List.fromList(decryptedDekBytes));
       return true;
     } catch (e) {
-      print('Failed to decrypt the data: $e');
+      print('Key recovery error: $e');
       return false;
     }
   }
@@ -267,7 +374,7 @@ class DataSyncService {
 
     try {
       final username = await SecureStorageService.getMail();
-      if (username == null || username.isEmpty) throw Exception('Saved username not found.');
+      if (username == null || username.isEmpty) throw Exception('Username not found');
       final fakeEmail = '$username@mygoalsapp.com';
 
       await _supabase.auth.signInWithPassword(email: fakeEmail, password: oldPassword);
@@ -281,8 +388,8 @@ class DataSyncService {
       if (cryptoResponse == null) return false;
 
       final String saltBase64 = cryptoResponse['crypto_salt'];
-      if (CryptoEngine._cachedKey == null) throw Exception('Current DEK cache is missing.');
-      final dekBytes = CryptoEngine._cachedKey!.bytes;
+      final key = await CryptoEngine._getOrLoadKey();
+      final dekBytes = key.bytes;
 
       final newMasterKeyBytes = await CryptoEngine.deriveMasterKey(newPassword, saltBase64);
       final newMasterKey = enc.Key(newMasterKeyBytes);
@@ -300,7 +407,7 @@ class DataSyncService {
 
       return true;
     } catch (e) {
-      print('Failed to change password: $e');
+      print('Password change error: $e');
       return false;
     }
   }
@@ -331,7 +438,7 @@ class DataSyncService {
       final user = _supabase.auth.currentUser;
       if (user == null) return false;
 
-      final encryptedNameData = CryptoEngine.encryptString(newName.trim());
+      final encryptedNameData = await CryptoEngine.encryptString(newName.trim());
 
       await _supabase.rpc(
         'change_user_login_direct',
@@ -355,9 +462,10 @@ class DataSyncService {
     if (user == null) return;
 
     try {
+      final key = await CryptoEngine._getOrLoadKey();
       final fileBytes = await avatarFile.readAsBytes();
       final iv = enc.IV.fromSecureRandom(12);
-      final encrypter = enc.Encrypter(enc.AES(CryptoEngine._cachedKey!, mode: enc.AESMode.gcm));
+      final encrypter = enc.Encrypter(enc.AES(key, mode: enc.AESMode.gcm));
       final encryptedBytes = encrypter.encryptBytes(fileBytes, iv: iv).bytes;
       
       final combinedBytes = BytesBuilder();
@@ -370,7 +478,7 @@ class DataSyncService {
         fileOptions: const FileOptions(upsert: true),
       );
     } catch (e) {
-      print('Avatar upload error: $e');
+      print('Error uploading avatar: $e');
     }
   }
 
@@ -383,11 +491,12 @@ class DataSyncService {
       final List<int> downloadedBytes = await _supabase.storage.from('avatars').download(user.id);
       if (downloadedBytes.length < 12) return null;
 
+      final key = await CryptoEngine._getOrLoadKey();
       final ivBytes = downloadedBytes.sublist(0, 12);
       final ciphertextBytes = downloadedBytes.sublist(12);
       
       final iv = enc.IV(Uint8List.fromList(ivBytes));
-      final encrypter = enc.Encrypter(enc.AES(CryptoEngine._cachedKey!, mode: enc.AESMode.gcm));
+      final encrypter = enc.Encrypter(enc.AES(key, mode: enc.AESMode.gcm));
       
       final decryptedList = encrypter.decryptBytes(enc.Encrypted(Uint8List.fromList(ciphertextBytes)), iv: iv);
       
@@ -436,6 +545,7 @@ class DataSyncService {
     if (user == null) return;
 
     isSyncing.value = true;
+    final tombstones = await _getTombstones();
 
     try {
       try { await _supabase.auth.refreshSession(); } catch (_) {}
@@ -446,7 +556,7 @@ class DataSyncService {
       final localName = await SecureStorageService.getName() ?? '';
       final localUsername = await SecureStorageService.getMail() ?? '';
       
-      final encryptedNameData = CryptoEngine.encryptString(localName);
+      final encryptedNameData = await CryptoEngine.encryptString(localName);
 
       await _supabase.from('profiles').upsert({
         'id': user.id,
@@ -459,16 +569,19 @@ class DataSyncService {
       final List<Map<String, dynamic>> regularGoalsData = [];
 
       for (var goal in regularGoals) {
+        if (tombstones.contains(goal.id)) continue; 
+
         final tasks = await SecureGoalsStorageService.getGoalTasks(goal.id);
-        final tasksJson = tasks.map((t) => t.toJson()).toList();
+        final filteredTasks = tasks.where((t) => !tombstones.contains(t.id)).toList();
+        final tasksJson = filteredTasks.map((t) => t.toJson()).toList();
         final tasksRawString = jsonEncode(tasksJson);
 
-        final encName = CryptoEngine.encryptString(goal.name);
-        final encTasks = CryptoEngine.encryptString(tasksRawString);
-        final encEmoji = CryptoEngine.encryptString(goal.emoji);
-        final encDate = CryptoEngine.encryptString(goal.date);
-        final encProgress = CryptoEngine.encryptString(goal.progress.toString());
-        final encPinned = CryptoEngine.encryptString(goal.pinned.toString());
+        final encName = await CryptoEngine.encryptString(goal.name);
+        final encTasks = await CryptoEngine.encryptString(tasksRawString);
+        final encEmoji = await CryptoEngine.encryptString(goal.emoji);
+        final encDate = await CryptoEngine.encryptString(goal.date);
+        final encProgress = await CryptoEngine.encryptString(goal.progress.toString());
+        final encPinned = await CryptoEngine.encryptString(goal.pinned.toString());
 
         final goalMap = goal.toSupabaseJson(user.id, localUsername);
         
@@ -493,17 +606,19 @@ class DataSyncService {
       final List<Map<String, dynamic>> moneyGoalsData = [];
 
       for (var mGoal in moneyGoals) {
+        if (tombstones.contains(mGoal.id)) continue;
+
         final history = await SecureMoneyGoalsStorageService.getHistory(mGoal.id);
         final historyJson = history.map((e) => e.toJson()).toList();
         final historyRawString = jsonEncode(historyJson);
 
-        final encCurrent = CryptoEngine.encryptString(mGoal.currentAmount.toString());
-        final encTarget = CryptoEngine.encryptString(mGoal.targetAmount.toString());
-        final encProgress = CryptoEngine.encryptString(mGoal.progress.toString());
-        final encHistory = CryptoEngine.encryptString(historyRawString);
-        final encCurrency = CryptoEngine.encryptString(mGoal.currency);
-        final encTargetDate = CryptoEngine.encryptString(mGoal.targetDate);
-        final encPinned = CryptoEngine.encryptString(mGoal.pinned.toString());
+        final encCurrent = await CryptoEngine.encryptString(mGoal.currentAmount.toString());
+        final encTarget = await CryptoEngine.encryptString(mGoal.targetAmount.toString());
+        final encProgress = await CryptoEngine.encryptString(mGoal.progress.toString());
+        final encHistory = await CryptoEngine.encryptString(historyRawString);
+        final encCurrency = await CryptoEngine.encryptString(mGoal.currency);
+        final encTargetDate = await CryptoEngine.encryptString(mGoal.targetDate);
+        final encPinned = await CryptoEngine.encryptString(mGoal.pinned.toString());
 
         final mGoalMap = mGoal.toSupabaseJson(user.id, localUsername, history); 
         
@@ -524,10 +639,13 @@ class DataSyncService {
       if (moneyGoalsData.isNotEmpty) {
         await _supabase.from('money_goals').upsert(moneyGoalsData);
       }
+
       final plannerTasks = await SecurePlannerStorageService.getTasks();
-      final plannerTasksJson = plannerTasks.map((t) => t.toJson()).toList();
+      final filteredPlannerTasks = plannerTasks.where((t) => !tombstones.contains(t.id)).toList();
+      
+      final plannerTasksJson = filteredPlannerTasks.map((t) => t.toJson()).toList();
       final plannerTasksRawString = jsonEncode(plannerTasksJson);
-      final encPlannerTasks = CryptoEngine.encryptString(plannerTasksRawString);
+      final encPlannerTasks = await CryptoEngine.encryptString(plannerTasksRawString);
 
       await _supabase.from('planner_data').upsert({
         'user_id': user.id,
@@ -536,6 +654,21 @@ class DataSyncService {
         'iv': encPlannerTasks['iv'],
         'updated_at': DateTime.now().toIso8601String(),
       });
+
+      final aiSessions = await SecureAiStorageService.getSessions();
+      final aiSessionsJson = aiSessions.map((s) => s.toJson()).toList();
+      final aiRawString = jsonEncode(aiSessionsJson);
+      final encAiChats = await CryptoEngine.encryptString(aiRawString);
+
+      await _supabase.from('ai_chats_data').upsert({
+        'user_id': user.id,
+        'username': localUsername,
+        'chats': encAiChats['ciphertext'],
+        'iv': encAiChats['iv'],
+        'updated_at': DateTime.now().toIso8601String(),
+      });
+
+      await uploadStatistics();
     } catch (e) {
       print('Sending error: $e');
     } finally {
@@ -549,6 +682,7 @@ class DataSyncService {
     if (user == null) return;
 
     isSyncing.value = true;
+    final tombstones = await _getTombstones();
 
     try {
       final profileResponse = await _supabase.from('profiles').select().eq('id', user.id).maybeSingle();
@@ -557,26 +691,39 @@ class DataSyncService {
         final parts = nameField.split(':');
         
         if (parts.length == 2) {
-          final decryptedName = CryptoEngine.decryptString(parts[1], parts[0]);
+          final decryptedName = await CryptoEngine.decryptString(parts[1], parts[0]);
           await SecureStorageService.saveName(decryptedName);
         }
         await SecureStorageService.saveMail(profileResponse['username'] ?? '');
       }
 
       final regularResponse = await _supabase.from('regular_goals').select().eq('user_id', user.id);
-      if (regularResponse != null && regularResponse.isNotEmpty) {
+      final localGoals = await SecureGoalsStorageService.getGoals();
+
+      if (regularResponse != null) {
+        // Как у планировщика: пустой/неполный ответ сервера НЕ затирает локальное.
+        // Удаляем локально только tombstone (явное удаление пользователем).
+        for (var localGoal in localGoals) {
+          if (tombstones.contains(localGoal.id)) {
+            await SecureGoalsStorageService.removeGoalLocally(localGoal.id);
+          }
+        }
+
         for (var item in regularResponse) {
+          final String serverGoalId = item['id'].toString();
+          if (tombstones.contains(serverGoalId)) continue;
+
           List? savedTasksList;
           if (item['iv'] != null) {
             final ivParts = (item['iv'] as String).split(':');
             
             if (ivParts.length == 6) {
-              final decName = CryptoEngine.decryptString(item['name'], ivParts[0]);
-              final decTasksRaw = CryptoEngine.decryptString(item['tasks'], ivParts[1]);
-              final decEmoji = CryptoEngine.decryptString(item['emoji'] ?? '', ivParts[2]);
-              final decDate = CryptoEngine.decryptString(item['date'] ?? '', ivParts[3]);
-              final decProgress = CryptoEngine.decryptString(item['progress'] ?? '0.0', ivParts[4]);
-              final decPinned = CryptoEngine.decryptString(item['pinned'] ?? 'false', ivParts[5]);
+              final decName = await CryptoEngine.decryptString(item['name'], ivParts[0]);
+              final decTasksRaw = await CryptoEngine.decryptString(item['tasks'], ivParts[1]);
+              final decEmoji = await CryptoEngine.decryptString(item['emoji'] ?? '', ivParts[2]);
+              final decDate = await CryptoEngine.decryptString(item['date'] ?? '', ivParts[3]);
+              final decProgress = await CryptoEngine.decryptString(item['progress'] ?? '0.0', ivParts[4]);
+              final decPinned = await CryptoEngine.decryptString(item['pinned'] ?? 'false', ivParts[5]);
 
               item['name'] = decName;
               savedTasksList = jsonDecode(decTasksRaw) as List?;
@@ -587,8 +734,8 @@ class DataSyncService {
               item['pinned'] = decPinned == 'true';
             } 
             else if (ivParts.length == 2) {
-              final decName = CryptoEngine.decryptString(item['name'], ivParts[0]);
-              final decTasksRaw = CryptoEngine.decryptString(item['tasks'], ivParts[1]);
+              final decName = await CryptoEngine.decryptString(item['name'], ivParts[0]);
+              final decTasksRaw = await CryptoEngine.decryptString(item['tasks'], ivParts[1]);
               item['name'] = decName;
               savedTasksList = jsonDecode(decTasksRaw) as List?;
               item['tasks'] = savedTasksList;
@@ -602,13 +749,15 @@ class DataSyncService {
           final goal = GoalModel.fromJson(item);
           await SecureGoalsStorageService.saveGoal(goal);
           if (savedTasksList != null) {
-
             final List<TaskModel> parsedTasks = [];
             for (var taskJson in savedTasksList) {
               try {
-                parsedTasks.add(TaskModel.fromJson(taskJson));
+                final task = TaskModel.fromJson(taskJson);
+                if (!tombstones.contains(task.id)) {
+                  parsedTasks.add(task);
+                }
               } catch (e) {
-                print('Error parsing TaskModel: $e');
+                print('TaskModel parsing error: $e');
               }
             }
             await SecureGoalsStorageService.replaceGoalTasks(goal.id, parsedTasks);
@@ -617,20 +766,31 @@ class DataSyncService {
       }
 
       final moneyResponse = await _supabase.from('money_goals').select().eq('user_id', user.id);
-      if (moneyResponse != null && moneyResponse.isNotEmpty) {
+      final localMoneyGoals = await SecureMoneyGoalsStorageService.getGoals();
+
+      if (moneyResponse != null) {
+        for (var localMGoal in localMoneyGoals) {
+          if (tombstones.contains(localMGoal.id)) {
+            await SecureMoneyGoalsStorageService.removeGoalLocally(localMGoal.id);
+          }
+        }
+
         for (var item in moneyResponse) {
+          final String serverMGoalId = item['id'].toString();
+          if (tombstones.contains(serverMGoalId)) continue;
+
           List? fetchedHistoryList;
           if (item['iv'] != null) {
             final ivParts = (item['iv'] as String).split(':');
             
             if (ivParts.length == 7) {
-              final decCurrent = CryptoEngine.decryptString(item['current_amount'], ivParts[0]);
-              final decTarget = CryptoEngine.decryptString(item['target_amount'], ivParts[1]);
-              final decProgress = CryptoEngine.decryptString(item['progress'], ivParts[2]);
-              final decHistoryRaw = CryptoEngine.decryptString(item['history'], ivParts[3]);
-              final decCurrency = CryptoEngine.decryptString(item['currency'] ?? '', ivParts[4]);
-              final decTargetDate = CryptoEngine.decryptString(item['target_date'] ?? '', ivParts[5]);
-              final decPinned = CryptoEngine.decryptString(item['pinned'] ?? 'false', ivParts[6]);
+              final decCurrent = await CryptoEngine.decryptString(item['current_amount'], ivParts[0]);
+              final decTarget = await CryptoEngine.decryptString(item['target_amount'], ivParts[1]);
+              final decProgress = await CryptoEngine.decryptString(item['progress'], ivParts[2]);
+              final decHistoryRaw = await CryptoEngine.decryptString(item['history'], ivParts[3]);
+              final decCurrency = await CryptoEngine.decryptString(item['currency'] ?? '', ivParts[4]);
+              final decTargetDate = await CryptoEngine.decryptString(item['target_date'] ?? '', ivParts[5]);
+              final decPinned = await CryptoEngine.decryptString(item['pinned'] ?? 'false', ivParts[6]);
 
               item['current_amount'] = double.tryParse(decCurrent) ?? 0.0;
               item['target_amount'] = double.tryParse(decTarget) ?? 0.0;
@@ -643,10 +803,10 @@ class DataSyncService {
               item['pinned'] = decPinned == 'true';
             } 
             else if (ivParts.length == 4) {
-              final decCurrent = CryptoEngine.decryptString(item['current_amount'], ivParts[0]);
-              final decTarget = CryptoEngine.decryptString(item['target_amount'], ivParts[1]);
-              final decProgress = CryptoEngine.decryptString(item['progress'], ivParts[2]);
-              final decHistoryRaw = CryptoEngine.decryptString(item['history'], ivParts[3]);
+              final decCurrent = await CryptoEngine.decryptString(item['current_amount'], ivParts[0]);
+              final decTarget = await CryptoEngine.decryptString(item['target_amount'], ivParts[1]);
+              final decProgress = await CryptoEngine.decryptString(item['progress'], ivParts[2]);
+              final decHistoryRaw = await CryptoEngine.decryptString(item['history'], ivParts[3]);
 
               item['current_amount'] = double.tryParse(decCurrent) ?? 0.0;
               item['target_amount'] = double.tryParse(decTarget) ?? 0.0;
@@ -682,19 +842,56 @@ class DataSyncService {
       if (plannerResponse != null &&
           plannerResponse['tasks'] != null &&
           plannerResponse['iv'] != null) {
-        final decPlannerRaw = CryptoEngine.decryptString(
+        final decPlannerRaw = await CryptoEngine.decryptString(
           plannerResponse['tasks'],
           plannerResponse['iv'],
         );
-        final List decodedPlannerList = jsonDecode(decPlannerRaw);
-        final restoredTasks = decodedPlannerList
-            .map((e) => PlannerTask.fromJson(e))
-            .toList();
 
-        await SecurePlannerStorageService.replaceAllTasks(restoredTasks);
+        if (decPlannerRaw.trim().isNotEmpty) {
+          final List decodedPlannerList = jsonDecode(decPlannerRaw);
+          final List<PlannerTask> restoredTasks = [];
+
+          for (var e in decodedPlannerList) {
+            try {
+              final task = PlannerTask.fromJson(e);
+              if (!tombstones.contains(task.id)) {
+                restoredTasks.add(task);
+              }
+            } catch (_) {}
+          }
+
+          await SecurePlannerStorageService.replaceAllTasks(restoredTasks);
+        }
+      }
+
+      final aiResponse = await _supabase
+          .from('ai_chats_data')
+          .select()
+          .eq('user_id', user.id)
+          .maybeSingle();
+
+      if (aiResponse != null &&
+          aiResponse['chats'] != null &&
+          aiResponse['iv'] != null) {
+        final decAiRaw = await CryptoEngine.decryptString(
+          aiResponse['chats'],
+          aiResponse['iv'],
+        );
+
+        if (decAiRaw.trim().isNotEmpty) {
+          final List decodedAiList = jsonDecode(decAiRaw);
+          final restoredSessions = decodedAiList
+              .map((e) => AiHistorySession.fromJson(e))
+              .toList();
+
+          if (restoredSessions.isNotEmpty) {
+            await SecureAiStorageService.replaceAllSessions(restoredSessions);
+          }
+        }
       }
 
       await downloadAvatar();
+      await downloadStatisticsFromServer();
     } catch (e) {
       print('Decryption error: $e');
     } finally {
@@ -703,20 +900,109 @@ class DataSyncService {
   }
 
   static Future<void> deleteRegularGoalFromServer(String goalId) async {
-    if (!await _hasInternet()) return;
-    try {
-      await _supabase.from('regular_goals').delete().eq('id', goalId);
-    } catch (e) {
-      print('Failed to delete the standard target from the server: $e');
+    await _addTombstone(goalId);
+    await SecureGoalsStorageService.removeGoalLocally(goalId);
+
+    if (await _hasInternet()) {
+      try {
+        await _supabase.from('regular_goals').delete().eq('id', goalId);
+        await _removeTombstone(goalId);
+      } catch (e) {
+        print('Failed to remove the target from the server: $e');
+      }
     }
   }
 
   static Future<void> deleteMoneyGoalFromServer(String goalId) async {
+    await _addTombstone(goalId);
+    await SecureMoneyGoalsStorageService.removeGoalLocally(goalId);
+
+    if (await _hasInternet()) {
+      try {
+        await _supabase.from('money_goals').delete().eq('id', goalId);
+        await _removeTombstone(goalId);
+      } catch (e) {
+        print('Failed to delete the financial goal from the server: $e');
+      }
+    }
+  }
+
+  static Future<void> uploadStatistics() async {
     if (!await _hasInternet()) return;
+    final user = _supabase.auth.currentUser;
+    if (user == null) return;
+
     try {
-      await _supabase.from('money_goals').delete().eq('id', goalId);
+      final localUsername = await SecureStorageService.getMail() ?? '';
+      final stats = await SecureStatisticsStorageService.getStats();
+      final statsMap = stats.toJson();
+
+      if (statsMap.isNotEmpty) {
+        final statsRawString = jsonEncode(statsMap);
+        final encStats = await CryptoEngine.encryptString(statsRawString);
+
+        await _supabase.from('user_statistics').upsert({
+          'user_id': user.id,
+          'username': localUsername,
+          'stats': encStats['ciphertext'],
+          'iv': encStats['iv'],
+          'updated_at': DateTime.now().toIso8601String(),
+        });
+      }
     } catch (e) {
-      print('Failed to delete the financial goal from the server: $e');
+      print('Failed to load statistics: $e');
+    }
+  }
+
+  static Future<void> downloadStatisticsFromServer() async {
+    if (!await _hasInternet()) return;
+    final user = _supabase.auth.currentUser;
+    if (user == null) return;
+
+    try {
+      final response = await _supabase
+          .from('user_statistics')
+          .select()
+          .eq('user_id', user.id)
+          .maybeSingle();
+
+      if (response != null && response['stats'] != null && response['iv'] != null) {
+        final decRaw = await CryptoEngine.decryptString(
+          response['stats'],
+          response['iv'],
+        );
+
+        if (decRaw.trim().isNotEmpty) {
+          final Map<String, dynamic> decodedJson = jsonDecode(decRaw);
+          if (decodedJson.isNotEmpty) {
+            final serverStats = StatisticsModel.fromJson(decodedJson);
+            final localStats = await SecureStatisticsStorageService.getStats();
+
+            StatisticsModel finalStats;
+            
+            if (serverStats.lastCompletedDay == null) {
+              finalStats = localStats;
+            } else if (localStats.lastCompletedDay == null) {
+              finalStats = serverStats;
+            } else if (serverStats.lastCompletedDay!.isAfter(localStats.lastCompletedDay!)) {
+              finalStats = serverStats;
+            } else if (localStats.lastCompletedDay!.isAfter(serverStats.lastCompletedDay!)) {
+              finalStats = localStats;
+            } else {
+              finalStats = StatisticsModel(
+                streakDays: serverStats.streakDays > localStats.streakDays 
+                    ? serverStats.streakDays 
+                    : localStats.streakDays,
+                lastCompletedDay: localStats.lastCompletedDay,
+              );
+            }
+
+            await SecureStatisticsStorageService.saveStats(finalStats);
+          }
+        }
+      }
+    } catch (e) {
+      print('Failed to download statistics: $e');
     }
   }
 }

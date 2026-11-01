@@ -15,7 +15,7 @@ class AuthPage extends StatefulWidget {
 }
 class _AuthPageState extends State<AuthPage> {
   final _formKey = GlobalKey<FormState>();
-  
+
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _usernameController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
@@ -52,8 +52,18 @@ class _AuthPageState extends State<AuthPage> {
         );
         
         if (response.user != null) {
+          final userId = response.user!.id;
+          await Supabase.instance.client.from('profiles').upsert({
+            'id': userId,
+            'name': name,
+            'username': username,
+            'is_subscribed': false,
+            'auto_renew': true,
+          });
+
           await SecureStorageService.saveName(name);
           await SecureStorageService.saveMail(username);
+          await SecureStorageService.setSubscribed(false);
 
           final cryptoSuccess = await DataSyncService.setupCryptoForNewUser(password);
           if (!cryptoSuccess) {
@@ -81,6 +91,35 @@ class _AuthPageState extends State<AuthPage> {
           }
 
           await DataSyncService.downloadAllDataFromServer();
+          // После merge заливаем локальные цели, которых не было на сервере.
+          await DataSyncService.sendAllDataToServer();
+          try {
+            final userId = response.user!.id;
+            final profileData = await Supabase.instance.client
+                .from('profiles')
+                .select('is_subscribed, subscription_expiry')
+                .eq('id', userId)
+                .maybeSingle();
+
+            bool isSubscribed = profileData != null && (profileData['is_subscribed'] ?? false);
+            final expiryStr = profileData?['subscription_expiry'] as String?;
+
+            if (isSubscribed && expiryStr != null) {
+              final expiry = DateTime.tryParse(expiryStr);
+              if (expiry != null && expiry.isBefore(DateTime.now())) {
+                isSubscribed = false; 
+                await Supabase.instance.client
+                    .from('profiles')
+                    .update({'is_subscribed': false})
+                    .eq('id', userId);
+              }
+            }
+
+            await SecureStorageService.setSubscribed(isSubscribed);
+          } catch (e) {
+            print('[Auth Sub Check Error] $e');
+            await SecureStorageService.setSubscribed(false);
+          }
 
           navigator.pushReplacement(MaterialPageRoute(builder: (context) => const Homepage()));
         }
@@ -310,6 +349,6 @@ class _AuthPageState extends State<AuthPage> {
       ),
     );
   }
-} 
+}
 
-// this code was written by maksy
+// WAVES

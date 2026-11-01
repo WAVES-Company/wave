@@ -42,12 +42,17 @@ class SecureMoneyGoalsStorageService {
     }
   }
 
-  static Future<void> deleteGoal(String goalId) async {
+  /// Только локально (для синка). Без сервера.
+  static Future<void> removeGoalLocally(String goalId) async {
     final goals = await getGoals();
     goals.removeWhere((g) => g.id == goalId);
     await _storage.write(key: moneyGoalsKey, value: jsonEncode(goals.map((g) => jsonEncode(g.toJson())).toList()));
     await _storage.delete(key: 'money_history_$goalId');
+  }
 
+  /// Удаление пользователем: локально + сервер/tombstone.
+  static Future<void> deleteGoal(String goalId) async {
+    await removeGoalLocally(goalId);
     DataSyncService.deleteMoneyGoalFromServer(goalId);
   }
 
