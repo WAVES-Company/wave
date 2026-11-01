@@ -84,7 +84,7 @@ class SecurePlannerStorageService {
       key: plannerKey,
     );
 
-    DataSyncService.uploadPlannerData();
+    DataSyncService.sendAllDataToServer();
   }
 
   static Future<void> deleteExpiredTasks() async {
@@ -142,7 +142,7 @@ class SecurePlannerStorageService {
       ),
     );
 
-    DataSyncService.uploadPlannerData();
+    DataSyncService.sendAllDataToServer();
   }
 }
 
