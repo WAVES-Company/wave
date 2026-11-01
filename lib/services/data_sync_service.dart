@@ -210,7 +210,7 @@ class DataSyncService {
     final tasks = await SecurePlannerStorageService.getTasks();
     tasks.removeWhere((t) => t.id == taskId);
     await SecurePlannerStorageService.replaceAllTasks(tasks);
-    await sendAllDataToServer();
+    await uploadPlannerData();
   }
 
   static Future<void> uploadSingleRegularGoal(GoalModel goal) async {
@@ -292,6 +292,35 @@ class DataSyncService {
       await _supabase.from('money_goals').upsert(mGoalMap);
     } catch (e) {
       print('Error loading financial goal: $e');
+    }
+  }
+
+  /// Отдельная заливка ежедневника — не зависит от isSyncing/sendAll.
+  static Future<void> uploadPlannerData() async {
+    if (!await _hasInternet()) return;
+    final user = _supabase.auth.currentUser;
+    if (user == null) return;
+
+    try {
+      final tombstones = await _getTombstones();
+      final plannerTasks = await SecurePlannerStorageService.getTasks();
+      final filtered = plannerTasks.where((t) => !tombstones.contains(t.id)).toList();
+      if (filtered.isEmpty) return;
+
+      final localUsername = await SecureStorageService.getMail() ?? '';
+      final plannerTasksJson = filtered.map((t) => t.toJson()).toList();
+      final encPlannerTasks = await CryptoEngine.encryptString(jsonEncode(plannerTasksJson));
+
+      await _supabase.from('planner_data').upsert({
+        'user_id': user.id,
+        'username': localUsername,
+        'tasks': encPlannerTasks['ciphertext'],
+        'iv': encPlannerTasks['iv'],
+        'updated_at': DateTime.now().toIso8601String(),
+      });
+      print('planner_data uploaded (${filtered.length} tasks)');
+    } catch (e) {
+      print('Error uploading planner: $e');
     }
   }
 
@@ -948,6 +977,8 @@ class DataSyncService {
 
       await downloadAvatar();
       await downloadStatisticsFromServer();
+      // После merge догружаем локальный ежедневник, если он новее/не на сервере.
+      await uploadPlannerData();
     } catch (e) {
       print('Decryption error: $e');
     } finally {
