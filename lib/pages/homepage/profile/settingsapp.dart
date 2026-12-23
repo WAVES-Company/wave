@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:wave/generated/l10n.dart';
 import 'package:wave/pages/homepage/profile/settingapp/about.dart';
+import 'package:wave/pages/homepage/profile/settingapp/ai_settings.dart';
 import 'package:wave/pages/homepage/profile/settingapp/design.dart';
 import 'package:wave/pages/homepage/profile/settingapp/notifications.dart';
 import 'package:wave/pages/homepage/profile/settingapp/security.dart';
@@ -175,6 +176,56 @@ class SettingsApp extends StatelessWidget {
               onTap: () {
                 Navigator.push(
                   context,
+                  MaterialPageRoute(builder: (context) => const AiSettings()),
+                );
+              },
+              child: Container(
+                constraints: const BoxConstraints(
+                  minHeight: 50,
+                ),
+                margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                padding: const EdgeInsets.only(left: 15,right: 5),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).cardColor,
+                  borderRadius: BorderRadius.circular(34),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Theme.of(context).shadowColor,
+                      blurRadius: 10,
+                      offset: Offset(0, 5),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  children: [
+                    Image.asset(
+                      isDark ? 'assets/icons/sectionicons/black/waveapiblack.png' : 'assets/icons/sectionicons/white/waveapiwhite.png',
+                      width: 30, height: 30,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        "wave API",
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontFamily: 'Nunito',
+                          fontVariations: [
+                            FontVariation('wdth', 115),
+                            FontVariation('wght', 750),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const Icon(Icons.chevron_right,),
+                  ],
+                ),
+              ),
+            ),
+            GestureDetector(
+              onTap: () {
+                Navigator.push(
+                  context,
                   MaterialPageRoute(builder: (context) => const About()),
                 );
               },
@@ -221,4 +272,4 @@ class SettingsApp extends StatelessWidget {
   }
 }
 
-// this code was written by maksy
+// this code was written by WAVES

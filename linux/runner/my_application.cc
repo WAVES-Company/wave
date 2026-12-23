@@ -32,7 +32,9 @@ static void my_application_activate(GApplication* application) {
   // in case the window manager does more exotic layout, e.g. tiling.
   // If running on Wayland assume the header bar will work (may need changing
   // if future cases occur).
-  gboolean use_header_bar = TRUE;
+  gboolean phone = g_strcmp0(g_getenv("WAVES_PHONE"), "1") == 0;
+  if (phone) gtk_window_set_decorated(window, FALSE);
+  gboolean use_header_bar = !phone;
 #ifdef GDK_WINDOWING_X11
   GdkScreen* screen = gtk_window_get_screen(window);
   if (GDK_IS_X11_SCREEN(screen)) {
@@ -60,9 +62,31 @@ static void my_application_activate(GApplication* application) {
 
   FlView* view = fl_view_new(project);
   GdkRGBA background_color;
-  // Background defaults to black, override it here if necessary, e.g. #00000000
-  // for transparent.
-  gdk_rgba_parse(&background_color, "#000000");
+  // Match device theme so the first frame isn't always black.
+  gboolean prefer_dark = FALSE;
+  GtkSettings* settings = gtk_settings_get_default();
+  if (settings != nullptr) {
+    g_object_get(settings, "gtk-application-prefer-dark-theme", &prefer_dark,
+                 nullptr);
+  }
+  // GNOME color-scheme overrides when available.
+  GSettingsSchemaSource* schema_source = g_settings_schema_source_get_default();
+  if (schema_source != nullptr) {
+    g_autoptr(GSettingsSchema) schema = g_settings_schema_source_lookup(
+        schema_source, "org.gnome.desktop.interface", TRUE);
+    if (schema != nullptr &&
+        g_settings_schema_has_key(schema, "color-scheme")) {
+      g_autoptr(GSettings) iface =
+          g_settings_new("org.gnome.desktop.interface");
+      g_autofree gchar* scheme = g_settings_get_string(iface, "color-scheme");
+      if (g_strcmp0(scheme, "prefer-dark") == 0) {
+        prefer_dark = TRUE;
+      } else if (g_strcmp0(scheme, "prefer-light") == 0) {
+        prefer_dark = FALSE;
+      }
+    }
+  }
+  gdk_rgba_parse(&background_color, prefer_dark ? "#000000" : "#FFFFFF");
   fl_view_set_background_color(view, &background_color);
   gtk_widget_show(GTK_WIDGET(view));
   gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));

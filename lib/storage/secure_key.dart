@@ -1,6 +1,9 @@
 class SecureKeys {
   static const wname = 'usrnmscr';
   static const wmail = 'usremlscr';
+  
+  static const wsub = 'usrsbscr';
+  static const wdatesub = 'usrdtsbscr';
 
   static const String wlang = 'usrlngscr';
   static const String wtheme = 'usrthmscr';
@@ -15,6 +18,7 @@ class SecureKeys {
   static const goals = "usrglscr";
   static const mgoals = "usrmnglscr";
   static const plannerTasks = "usrplnrscr";
+  static const statistics = "usrststscr";
 } 
 
-// this code was written by maksy
+// this code was written by WAVES

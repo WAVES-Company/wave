@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:local_auth_android/local_auth_android.dart';
 import 'package:wave/generated/l10n.dart';
+import 'package:wave/services/web_biometrics.dart';
 import 'package:wave/storage/secure_key.dart';
 
 enum AutoLockDuration {
@@ -29,9 +31,13 @@ extension AutoLockDurationX on AutoLockDuration {
 }
 
 class PinService {
-  static const _storage = FlutterSecureStorage();
+  static const _storage = FlutterSecureStorage(
+    webOptions: WebOptions(
+      dbName: 'waveSecure',
+      publicKey: 'waveSecureKey',
+    ),
+  );
   static final _localAuth = LocalAuthentication();
-
 
   static Future<void> savePin(String pin) async {
     await _storage.write(key: SecureKeys.pin, value: pin);
@@ -42,6 +48,7 @@ class PinService {
     await _storage.delete(key: SecureKeys.pin);
     await _storage.write(key: SecureKeys.pinEnabled, value: 'false');
     await _storage.write(key: SecureKeys.biometricsEnabled, value: 'false');
+    if (kIsWeb) await WebBiometrics.clear();
   }
 
   static Future<bool> checkPin(String pin) async {
@@ -55,6 +62,7 @@ class PinService {
   }
 
   static Future<bool> isBiometricsAvailable() async {
+    if (kIsWeb) return WebBiometrics.isAvailable();
     try {
       final canCheck = await _localAuth.canCheckBiometrics;
       final isSupported = await _localAuth.isDeviceSupported();
@@ -63,25 +71,45 @@ class PinService {
       return false;
     }
   }
+
   static Future<bool> isBiometricsEnabled() async {
     final val = await _storage.read(key: SecureKeys.biometricsEnabled);
-    return val == 'true';
+    if (val != 'true') return false;
+    if (kIsWeb) return WebBiometrics.isRegistered();
+    return true;
   }
+
   static Future<void> setBiometricsEnabled(bool enabled) async {
+    if (kIsWeb) {
+      if (enabled) {
+        final ok = await WebBiometrics.register(displayName: 'wave');
+        if (!ok) return;
+      } else {
+        await WebBiometrics.clear();
+      }
+    }
     await _storage.write(
       key: SecureKeys.biometricsEnabled,
       value: enabled ? 'true' : 'false',
     );
   }
+
   static Future<bool> authenticateWithBiometrics() async {
+    if (kIsWeb) {
+      return WebBiometrics.authenticate(reason: S.current.pdtlic);
+    }
     try {
       final canCheck = await _localAuth.canCheckBiometrics;
-      if (!canCheck) return false;
+      final supported = await _localAuth.isDeviceSupported();
+      if (!canCheck && !supported) return false;
       return await _localAuth.authenticate(
         localizedReason: S.current.pdtlic,
+        biometricOnly: true,
+        persistAcrossBackgrounding: true,
         authMessages: [
           AndroidAuthMessages(
             cancelButton: S.current.ot,
+            signInTitle: S.current.pdtlic,
           ),
         ],
       );
@@ -104,4 +132,4 @@ class PinService {
   }
 }
 
-// this code was written by maksy
+// this code was written by WAVES

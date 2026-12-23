@@ -1,7 +1,6 @@
 import 'dart:convert';
-
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-
+import 'package:wave/storage/local_data_bus.dart';
 import 'package:wave/storage/model/planner_model.dart';
 import 'package:wave/storage/secure_key.dart';
 import 'package:wave/services/data_sync_service.dart';
@@ -83,8 +82,8 @@ class SecurePlannerStorageService {
     await _storage.delete(
       key: plannerKey,
     );
-
-    DataSyncService.sendAllDataToServer();
+    LocalDataBus.notifyPlanner();
+    DataSyncService.scheduleSendAllDataToServer();
   }
 
   static Future<void> deleteExpiredTasks() async {
@@ -141,9 +140,9 @@ class SecurePlannerStorageService {
             .toList(),
       ),
     );
-
-    DataSyncService.sendAllDataToServer();
+    LocalDataBus.notifyPlanner();
+    DataSyncService.scheduleSendAllDataToServer();
   }
 }
 
-// this code was written by maksy
+// this code was written by WAVES

@@ -3,6 +3,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wave/storage/model/goal_model.dart';
 import 'package:wave/pages/homepage/goals/regulargoal/regulargoalPage.dart';
+import 'package:wave/storage/local_data_bus.dart';
 import 'package:wave/storage/secure_key.dart';
 import 'package:wave/services/data_sync_service.dart';
 
@@ -11,6 +12,12 @@ class SecureGoalsStorageService {
   static const String goalsKey = SecureKeys.goals;
 
   static Future<void> saveGoal(GoalModel goal) async {
+    await saveGoalLocally(goal);
+    LocalDataBus.notifyGoals();
+    DataSyncService.scheduleSendAllDataToServer();
+  }
+
+  static Future<void> saveGoalLocally(GoalModel goal) async {
     final goals = await getGoals();
 
     final index = goals.indexWhere((g) => g.id == goal.id);
@@ -24,7 +31,6 @@ class SecureGoalsStorageService {
       key: goalsKey, 
       value: jsonEncode(goals.map((g) => jsonEncode(g.toJson())).toList()),
     );
-    DataSyncService.sendAllDataToServer();
   }
 
   static Future<void> updateGoal(GoalModel updatedGoal) async {
@@ -33,11 +39,11 @@ class SecureGoalsStorageService {
     if (index != -1) {
       goals[index] = updatedGoal;
       await _storage.write(key: goalsKey, value: jsonEncode(goals.map((g) => jsonEncode(g.toJson())).toList()));
-      DataSyncService.sendAllDataToServer();
+      LocalDataBus.notifyGoals();
+      DataSyncService.scheduleSendAllDataToServer();
     }
   }
 
-  /// Только локально (для синка). Без сервера — иначе цикл и затирание.
   static Future<void> removeGoalLocally(String goalId) async {
     final goals = await getGoals();
     goals.removeWhere((g) => g.id == goalId);
@@ -45,9 +51,10 @@ class SecureGoalsStorageService {
     await _clearGoalTasks(goalId);
   }
 
-  /// Удаление пользователем: локально + сервер/tombstone.
   static Future<void> deleteGoal(String goalId) async {
     await removeGoalLocally(goalId);
+    LocalDataBus.notifyGoals();
+    LocalDataBus.notifyGoalTasks();
     DataSyncService.deleteRegularGoalFromServer(goalId);
   }
 
@@ -74,7 +81,8 @@ class SecureGoalsStorageService {
     final tasksJson = prefs.getStringList('goal_tasks_$goalId') ?? [];
     tasksJson.add(jsonEncode(task.toJson()));
     await prefs.setStringList('goal_tasks_$goalId', tasksJson);
-    DataSyncService.sendAllDataToServer();
+    LocalDataBus.notifyGoalTasks();
+    DataSyncService.scheduleSendAllDataToServer();
   }
 
   static Future<void> replaceGoalTasks(String goalId, List<TaskModel> tasks) async {
@@ -90,7 +98,8 @@ class SecureGoalsStorageService {
     if (index != -1) {
       tasksJson[index] = jsonEncode(task.toJson());
       await prefs.setStringList('goal_tasks_$goalId', tasksJson);
-      DataSyncService.sendAllDataToServer(); 
+      LocalDataBus.notifyGoalTasks();
+      DataSyncService.scheduleSendAllDataToServer();
     }
   }
 
@@ -99,8 +108,9 @@ class SecureGoalsStorageService {
     final tasksJson = prefs.getStringList('goal_tasks_$goalId') ?? [];
     tasksJson.removeWhere((t) => jsonDecode(t)['id'] == taskId);
     await prefs.setStringList('goal_tasks_$goalId', tasksJson);
-    DataSyncService.sendAllDataToServer(); 
+    LocalDataBus.notifyGoalTasks();
+    DataSyncService.scheduleSendAllDataToServer();
   }
 }
 
-// this code was written by maksy
+// this code was written by WAVES

@@ -1,5 +1,7 @@
 import 'dart:io' show Platform;
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:wave/services/web_notifications.dart';
 import 'package:flutter/material.dart';
 import 'package:wave/generated/l10n.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -26,14 +28,20 @@ Future<void> initNotifications() async {
     requestBadgePermission: true,
     requestSoundPermission: true,
   );
+  const LinuxInitializationSettings linuxSettings = LinuxInitializationSettings(
+    defaultActionName: 'Open notification',
+  );
   const InitializationSettings initSettings = InitializationSettings(
     android: androidSettings,
     iOS: iosSettings,
+    linux: linuxSettings,
   );
   await flutterLocalNotificationsPlugin.initialize(initSettings);
 }
 
 Future<bool> checkNotificationPermission() async {
+  if (kIsWeb) return webNotificationsGranted();
+  if (Platform.isLinux) return true;
   if (Platform.isAndroid) {
     final status = await Permission.notification.status;
     return status.isGranted;
@@ -57,6 +65,8 @@ Future<bool> checkNotificationPermission() async {
 }
 
 Future<bool> requestNotificationPermission() async {
+  if (kIsWeb) return webRequestNotificationPermission();
+  if (Platform.isLinux) return true;
   if (Platform.isAndroid) {
     final status = await Permission.notification.request();
     return status.isGranted;
@@ -113,6 +123,7 @@ class NotificationPreferences {
   static Future<void> setShowTextEnabled(bool value) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(PREF_SHOW_TEXT_ENABLED, value);
+    await webSetShowText(value);
   }
 
   static Future<bool> getShowTextEnabled() async {
@@ -333,4 +344,4 @@ class _NotificationsState extends State<Notifications>
   }
 }
 
-// this code was written by maksy
+// this code was written by WAVES

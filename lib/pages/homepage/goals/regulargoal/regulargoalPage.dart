@@ -1,13 +1,21 @@
 import 'dart:async';
+import 'package:wave/services/web_notifications.dart';
+import 'package:wave/services/reminder_sync.dart';
 import 'dart:io' show Platform;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:wave/generated/l10n.dart';
 import 'package:wave/storage/model/goal_model.dart';
 import 'package:flutter_inset_shadow/flutter_inset_shadow.dart' as inset;
+import 'package:wave/storage/model/statistics_model.dart';
+import 'package:wave/storage/local_data_bus.dart';
+import 'package:wave/storage/secure.dart';
+import 'package:wave/services/data_sync_service.dart';
 import 'package:wave/storage/secure_goals.dart';
+import 'package:wave/storage/secure_planner.dart';
 import 'package:uuid/uuid.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart' hide Importance;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart' as fln show Importance;
@@ -16,6 +24,14 @@ import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:wave/storage/model/planner_model.dart';
+import 'package:wave/storage/secure_statistics.dart';
+import 'package:wave/storage/secure_year_wrap.dart';
+import 'package:wave/widgets/ai_entry_host.dart';
+import 'package:wave/widgets/priority_goal_picker.dart';
+import 'package:wave/widgets/task_date_time_picker.dart';
+import 'package:wave/widgets/wave_dialog.dart';
+import 'package:wave/widgets/water_island.dart';
+import 'package:flutter/foundation.dart';
 
 class TaskModel {
   final String id;
@@ -104,9 +120,13 @@ class TaskNotificationService {
   static bool _isInitialized = false;
 
   static const String _channelId = 'wave_notifications';
+  static final Map<int, Timer> _linuxTimers = {};
 
   static Future<void> initialize() async {
-    if (_isInitialized) return;
+    if (_isInitialized || kIsWeb) {
+      _isInitialized = true;
+      return;
+    }
 
     tz_data.initializeTimeZones();
     try {
@@ -123,8 +143,9 @@ class TaskNotificationService {
       requestBadgePermission: true,
       requestSoundPermission: true,
     );
-    const initSettings =
-        InitializationSettings(android: androidInit, iOS: iosInit);
+    const linuxInit = LinuxInitializationSettings(defaultActionName: 'Open');
+    const initSettings = InitializationSettings(
+        android: androidInit, iOS: iosInit, linux: linuxInit);
     await _notificationsPlugin.initialize(initSettings);
 
     if (Platform.isAndroid) {
@@ -229,7 +250,7 @@ class TaskNotificationService {
 
   static Future<bool> _getShowTextEnabled() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool('show_text_enabled') ?? false;
+    return prefs.getBool('show_text_enabled') ?? true;
   }
 
   static Future<void> scheduleTaskReminder({
@@ -237,6 +258,13 @@ class TaskNotificationService {
     required String taskTitle,
     required DateTime reminderTime,
   }) async {
+    if (kIsWeb) {
+      if (!await _getNotificationsEnabled()) return;
+      await webScheduleNotification(reminderId(taskId), S.current.napozad,
+          taskTitle.trim().isNotEmpty ? taskTitle : S.current.srttkst,
+          reminderTime);
+      return;
+    }
     await initialize();
 
     final notificationsEnabled = await _getNotificationsEnabled();
@@ -268,8 +296,9 @@ class TaskNotificationService {
       print('TZDateTime in the past: $scheduledDate');
       return;
     }
-    final notificationBody =
-        showTextEnabled ? taskTitle : S.current.srttkst;
+    final notificationBody = showTextEnabled && taskTitle.trim().isNotEmpty
+        ? taskTitle
+        : S.current.srttkst;
 
     final androidDetails = AndroidNotificationDetails(
       _channelId,
@@ -284,7 +313,7 @@ class TaskNotificationService {
           ? NotificationVisibility.public
           : NotificationVisibility.secret,
       styleInformation:
-          showTextEnabled ? const BigTextStyleInformation('') : null,
+          showTextEnabled ? BigTextStyleInformation(notificationBody) : null,
     );
 
     final iosDetails = DarwinNotificationDetails(
@@ -297,8 +326,27 @@ class TaskNotificationService {
     final details =
         NotificationDetails(android: androidDetails, iOS: iosDetails);
 
+    _linuxTimers.remove(reminderId(taskId))?.cancel();
+    await _notificationsPlugin.cancel(reminderId(taskId));
+
+    if (!kIsWeb && Platform.isLinux) {
+      final id = reminderId(taskId);
+      _linuxTimers.remove(id)?.cancel();
+      final delay = reminderTime.difference(DateTime.now());
+      if (delay.isNegative) return;
+      _linuxTimers[id] = Timer(delay, () {
+        _linuxTimers.remove(id);
+        _notificationsPlugin
+            .show(id, S.current.napozad, notificationBody, details,
+                payload: taskId)
+            .catchError((e) => print('Linux notification error: $e'));
+      });
+      print('Notification TIMER set (Linux): "$taskTitle" on $reminderTime');
+      return;
+    }
+
     await _notificationsPlugin.zonedSchedule(
-      taskId.hashCode,
+      reminderId(taskId),
       S.current.napozad,
       notificationBody,
       scheduledDate,
@@ -313,11 +361,20 @@ class TaskNotificationService {
   }
 
   static Future<void> cancelTaskReminder(String taskId) async {
-    await _notificationsPlugin.cancel(taskId.hashCode);
+    final id = reminderId(taskId);
+    if (kIsWeb) return webCancelNotification(id);
+    _linuxTimers.remove(id)?.cancel();
+    await _notificationsPlugin.cancel(id);
+    await deleteServerReminders([id]);
     print('The notification has been cancelled.: $taskId');
   }
 
   static Future<void> cancelAllReminders() async {
+    if (kIsWeb) return webCancelAllNotifications();
+    for (final t in _linuxTimers.values) {
+      t.cancel();
+    }
+    _linuxTimers.clear();
     await _notificationsPlugin.cancelAll();
     print('All notifications canceled');
   }
@@ -337,6 +394,8 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
   List<TaskModel> tasks = [];
   bool _isInitialized = false;
   late ScrollController _tasksScrollController;
+  bool _isCompletedCollapsed = false;
+  Timer? _localDataDebounce;
 
   bool _isDateExpired(String dateStr) {
     try {
@@ -370,6 +429,8 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
     super.initState();
     goal = widget.goal;
     _tasksScrollController = ScrollController();
+    LocalDataBus.goalTasks.addListener(_onLocalDataChanged);
+    LocalDataBus.goals.addListener(_onLocalDataChanged);
 
     if (goal.id.isEmpty) {
       print('ERROR: GoalModel do not have id!');
@@ -379,65 +440,108 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
 
   @override
   void dispose() {
+    LocalDataBus.goalTasks.removeListener(_onLocalDataChanged);
+    LocalDataBus.goals.removeListener(_onLocalDataChanged);
+    _localDataDebounce?.cancel();
     _tasksScrollController.dispose();
     super.dispose();
   }
 
+  void _onLocalDataChanged() {
+    _localDataDebounce?.cancel();
+    _localDataDebounce = Timer(const Duration(milliseconds: 60), () {
+      if (!mounted) return;
+      unawaited(_reloadFromLocalBus());
+    });
+  }
+
+  Future<void> _reloadFromLocalBus() async {
+    final goals = await SecureGoalsStorageService.getGoals();
+    GoalModel? updated;
+    for (final g in goals) {
+      if (g.id == goal.id) {
+        updated = g;
+        break;
+      }
+    }
+    if (updated != null && mounted) {
+      setState(() => goal = updated!);
+    }
+    await loadTasks();
+  }
+
   Future<void> _showPermissionIntroIfNeeded() async {
-    if (!Platform.isAndroid) return;
+    if (kIsWeb || !Platform.isAndroid) return;
     final prefs = await SharedPreferences.getInstance();
     final shown = prefs.getBool('permission_intro_shown') ?? false;
     if (shown) return;
     if (!mounted) return;
 
-    await showDialog(
+    await showWaveDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-          side: BorderSide(
-            color: Colors.grey.withOpacity(0.4),
-            width: 1,
-          ),
-        ),
-        title: Text(
-          S.of(context).permIntroTitle,
-          style: const TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
-        ),
-        content: SingleChildScrollView(
+      builder: (dialogContext) {
+        final theme = Theme.of(dialogContext);
+        final isDark = theme.brightness == Brightness.dark;
+        return WaveDialog(
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(S.of(context).permIntroDesc),
+              Text(
+                S.of(context).permIntroTitle,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Colors.red,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 18,
+                ),
+              ),
               const SizedBox(height: 12),
-              Text('1. ${S.of(context).permIntroNotif}'),
-              const SizedBox(height: 8),
-              Text('2. ${S.of(context).permIntroAlarm}'),
-              const SizedBox(height: 8),
-              Text('3. ${S.of(context).permIntroBattery}'),
-              const SizedBox(height: 12),
-              Text(S.of(context).permIntroFooter),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(dialogContext).size.height * 0.45,
+                ),
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        S.of(context).permIntroDesc,
+                        style: TextStyle(
+                          fontSize: 14,
+                          height: 1.35,
+                          color: theme.textTheme.bodyMedium?.color,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text('1. ${S.of(context).permIntroNotif}'),
+                      const SizedBox(height: 8),
+                      Text('2. ${S.of(context).permIntroAlarm}'),
+                      const SizedBox(height: 8),
+                      Text('3. ${S.of(context).permIntroBattery}'),
+                      const SizedBox(height: 12),
+                      Text(
+                        S.of(context).permIntroFooter,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: theme.hintColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              WaveDialogButton(
+                label: S.of(context).permIntroOk,
+                height: 46,
+                filled: true,
+                onPressed: () => Navigator.pop(dialogContext),
+              ),
             ],
           ),
-        ),
-        actionsAlignment: MainAxisAlignment.center,
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(
-              S.of(context).permIntroOk,
-                style: TextStyle(
-                fontSize: 18,
-                color: Theme.of(context).brightness == Brightness.dark
-                    ? Colors.white
-                    : Colors.black,
-              ),
-            ),
-          ),
-        ],
-      ),
+        );
+      },
     );
 
     await prefs.setBool('permission_intro_shown', true);
@@ -447,6 +551,11 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
     try {
       await _showPermissionIntroIfNeeded();
       await TaskNotificationService.initialize();
+    } catch (e) {
+      print('Error during initialization: $e');
+    }
+
+    try {
       await loadTasks();
       if (mounted) {
         setState(() {
@@ -456,6 +565,7 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
     } catch (e) {
       print('Error during initialization: $e');
       if (mounted) {
+        setState(() => _isInitialized = true);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(S.of(context).err)),
         );
@@ -489,6 +599,7 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
         tasks = loadedTasks;
       });
 
+      final done = <String, DateTime?>{};
       for (final task in loadedTasks) {
         if (task.reminderTime != null && !task.isCompleted) {
           unawaited(
@@ -496,10 +607,14 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
               taskId: task.id,
               taskTitle: task.title,
               reminderTime: task.reminderTime!,
-            ),
+            ).catchError((e) => print('Failed to schedule reminder: $e')),
           );
+        } else if (task.isCompleted) {
+          done[task.id] = task.reminderTime;
         }
       }
+      unawaited(cancelDoneReminders(done)
+          .catchError((e) => print('Failed to cancel reminders: $e')));
     } catch (e) {
       print('Error loading tasks: $e');
 
@@ -538,14 +653,18 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
 
   void increaseProgress() async {
     if (goal.progress < 1.0) {
+      final wasDone = goal.progress >= 1.0;
       if (!mounted) return;
       setState(() {
         goal = goal.copyWith(
-          progress: (goal.progress + 0.1).clamp(0.0, 1.0),
+          progress: (goal.progress + 0.01).clamp(0.0, 1.0),
         );
       });
       try {
         await SecureGoalsStorageService.updateGoal(goal);
+        if (!wasDone && goal.progress >= 1.0) {
+          await SecureYearWrapStorage.recordGoalCompleted();
+        }
       } catch (e) {
         print('Error updating goal: $e');
       }
@@ -557,7 +676,7 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
       if (!mounted) return;
       setState(() {
         goal = goal.copyWith(
-          progress: (goal.progress - 0.1).clamp(0.0, 1.0),
+          progress: (goal.progress - 0.01).clamp(0.0, 1.0),
         );
       });
       try {
@@ -575,9 +694,10 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
       backgroundColor: Colors.transparent,
       builder: (_) {
         return _AddGoalTaskSheet(
-          goalEmoji: goal.emoji,
-          onAddTask: (title, reminderTime, importance, emoji) async {
-            if (goal.id.isEmpty) {
+          initialGoalId: goal.id,
+          onAddTask: (title, reminderTime, importance, emoji, goalId) async {
+            final targetGoalId = goalId ?? goal.id;
+            if (targetGoalId.isEmpty) {
               if (mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(content: Text(S.of(context).err)),
@@ -590,16 +710,24 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
               reminderTime: reminderTime,
               importance: importance,
               emoji: emoji,
+              goalId: targetGoalId,
             );
             try {
-              await SecureGoalsStorageService.saveGoalTask(goal.id, newTask);
+              await SecureGoalsStorageService.saveGoalTask(
+                targetGoalId,
+                newTask,
+              );
               if (!mounted) return;
               if (reminderTime != null) {
-                await TaskNotificationService.scheduleTaskReminder(
-                  taskId: newTask.id,
-                  taskTitle: newTask.title,
-                  reminderTime: reminderTime,
-                );
+                try {
+                  await TaskNotificationService.scheduleTaskReminder(
+                    taskId: newTask.id,
+                    taskTitle: newTask.title,
+                    reminderTime: reminderTime,
+                  );
+                } catch (e) {
+                  print('Failed to schedule reminder: $e');
+                }
               }
               if (!mounted) return;
               await loadTasks();
@@ -630,28 +758,43 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
       backgroundColor: Colors.transparent,
       builder: (_) {
         return _AddGoalTaskSheet(
-          goalEmoji: goal.emoji,
+          initialGoalId: goal.id,
           existingTask: task,
-          onAddTask: (title, reminderTime, importance, emoji) async {
+          onAddTask: (title, reminderTime, importance, emoji, goalId) async {
+            if (goalId == null) {
+              await _moveTaskToPlanner(task, title, reminderTime, importance);
+              return;
+            }
+            final targetGoalId = goalId;
             final updated = task.copyWith(
               title: title,
               reminderTime: reminderTime,
               importance: importance,
               emoji: emoji,
+              goalId: targetGoalId,
             );
             try {
               if (updated.isCompleted) {
                 await TaskNotificationService.cancelTaskReminder(updated.id);
               } else if (reminderTime != null) {
-                await TaskNotificationService.scheduleTaskReminder(
-                  taskId: updated.id,
-                  taskTitle: updated.title,
-                  reminderTime: reminderTime,
-                );
+                try {
+                  await TaskNotificationService.scheduleTaskReminder(
+                    taskId: updated.id,
+                    taskTitle: updated.title,
+                    reminderTime: reminderTime,
+                  );
+                } catch (e) {
+                  print('Failed to schedule reminder: $e');
+                }
               } else {
                 await TaskNotificationService.cancelTaskReminder(updated.id);
               }
-              await SecureGoalsStorageService.updateGoalTask(goal.id, updated);
+
+              await DataSyncService.moveGoalTask(
+                fromGoalId: goal.id,
+                toGoalId: targetGoalId,
+                task: updated,
+              );
               if (!mounted) return;
               await loadTasks();
             } catch (e) {
@@ -666,6 +809,49 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
         );
       },
     );
+  }
+
+  Future<void> _moveTaskToPlanner(
+    TaskModel task,
+    String title,
+    DateTime? reminderTime,
+    Importance? importance,
+  ) async {
+    final when = reminderTime ?? DateTime.now();
+    final plannerTask = PlannerTask(
+      id: task.id,
+      title: title,
+      date: DateTime(when.year, when.month, when.day),
+      time: TimeOfDay.fromDateTime(when),
+      importance: importance,
+      completed: task.isCompleted,
+    );
+    try {
+      await SecureGoalsStorageService.deleteGoalTask(goal.id, task.id);
+      await SecurePlannerStorageService.saveTask(plannerTask);
+      if (!task.isCompleted) {
+        try {
+          await TaskNotificationService.scheduleTaskReminder(
+            taskId: plannerTask.id,
+            taskTitle: plannerTask.title,
+            reminderTime: when,
+          );
+        } catch (e) {
+          print('Failed to schedule reminder: $e');
+        }
+      } else {
+        await TaskNotificationService.cancelTaskReminder(task.id);
+      }
+      if (!mounted) return;
+      await loadTasks();
+    } catch (e) {
+      print('Error moving task to planner: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(S.of(context).err)),
+        );
+      }
+    }
   }
 
   void _shareTask(TaskModel task) {
@@ -712,6 +898,20 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
           ),
         ),
         PopupMenuItem(
+          value: 'duplicate',
+          child: Text(
+            S.of(context).dup,
+            style: const TextStyle(fontSize: 16),
+          ),
+        ),
+        PopupMenuItem(
+          value: 'duptonextday',
+          child: Text(
+            S.of(context).duptond,
+            style: const TextStyle(fontSize: 16),
+          ),
+        ),
+        PopupMenuItem(
           value: 'share',
           child: Text(
             S.of(context).pod,
@@ -732,6 +932,10 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
 
     if (selected == 'edit') {
       openEditTaskSheet(index);
+    } else if (selected == 'duplicate') {
+      await _duplicateTask(index, toNextDay: false);
+    } else if (selected == 'duptonextday') {
+      await _duplicateTask(index, toNextDay: true);
     } else if (selected == 'share') {
       _shareTask(task);
     } else if (selected == 'delete') {
@@ -752,6 +956,7 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
     try {
       if (tasks[index].isCompleted) {
         await TaskNotificationService.cancelTaskReminder(task.id);
+        await SecureYearWrapStorage.recordTaskCompleted();
       } else if (task.reminderTime != null) {
         await TaskNotificationService.scheduleTaskReminder(
           taskId: task.id,
@@ -794,11 +999,60 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
     }
   }
 
+  Future<void> _duplicateTask(int index, {required bool toNextDay}) async {
+    if (index >= tasks.length) return;
+    final task = tasks[index];
+
+    DateTime? newReminderTime = task.reminderTime;
+    if (toNextDay && newReminderTime != null) {
+      newReminderTime = newReminderTime.add(const Duration(days: 1));
+    }
+
+    final duplicatedTask = task.copyWith(
+      id: DateTime.now().millisecondsSinceEpoch.toString(),
+      reminderTime: newReminderTime,
+      isCompleted: false,
+    );
+
+    try {
+      await SecureGoalsStorageService.saveGoalTask(goal.id, duplicatedTask);
+      if (newReminderTime != null) {
+        await TaskNotificationService.scheduleTaskReminder(
+          taskId: duplicatedTask.id,
+          taskTitle: duplicatedTask.title,
+          reminderTime: newReminderTime,
+        );
+      }
+      await loadTasks();
+    } catch (e) {
+      print('Error duplicating task: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(S.of(context).err)),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDone = goal.progress >= 1.0;
-    return Scaffold(
-      appBar: AppBar(),
+    final activeTasks = tasks.where((t) => !t.isCompleted).length;
+    final completedTasks = tasks.where((t) => t.isCompleted).length;
+    final tipFp =
+        'g_${goal.id}_${(goal.progress * 20).round()}_${activeTasks}_$completedTasks';
+    return AiEntryHost(
+      currentGoalId: goal.id,
+      uiScreen: 'goal',
+      tipScopeKey: 'goal_${goal.id}',
+      tipFingerprint: tipFp,
+      tipContext: {
+        'currentGoalId': goal.id,
+        'uiScreen': 'goal',
+        'goals': [goal.toJson()],
+        'tasks': tasks.map((t) => t.toJson()).toList(),
+      },
+      appBarBuilder: (context, aiActions) => AppBar(actions: aiActions),
       body: !_isInitialized
           ? const Center(child: CircularProgressIndicator())
           : SingleChildScrollView(
@@ -1018,27 +1272,10 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
                               : _buildTasksList(),
                         ),
                         const SizedBox(height: 10),
-                        SizedBox(
-                          width: double.infinity,
-                          height: 50,
-                          child: ElevatedButton(
-                            onPressed: addTask,
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Theme.of(context).colorScheme.primary,
-                              foregroundColor: Theme.of(context).colorScheme.onPrimary,
-                              elevation: 0,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(34),
-                              ),
-                            ),
-                            child: Text(
-                              S.of(context).dob,
-                              style: const TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
+                        WaveDialogButton(
+                          label: S.of(context).dob,
+                          filled: true,
+                          onPressed: addTask,
                         ),
                       ],
                     ),
@@ -1079,6 +1316,10 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
   }
 
   Widget _buildTasksList() {
+    final activeTasks = tasks.where((t) => !t.isCompleted).toList();
+    final completedTasks = tasks.where((t) => t.isCompleted).toList();
+    final sortedTasks = [...activeTasks, ...completedTasks];
+
     return RawScrollbar(
       controller: _tasksScrollController,
       thumbVisibility: true,
@@ -1086,13 +1327,13 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
       radius: const Radius.circular(10),
       child: ListView.builder(
         controller: _tasksScrollController,
-        itemCount: tasks.length,
+        itemCount: sortedTasks.length,
         itemBuilder: (context, index) {
-          if (index >= tasks.length) return const SizedBox.shrink();
-          final task = tasks[index];
+          final task = sortedTasks[index];
+          final originalIndex = tasks.indexOf(task);
           return Padding(
             padding: const EdgeInsets.only(bottom: 12),
-            child: _buildTaskCard(task, index),
+            child: _buildTaskCard(task, originalIndex),
           );
         },
       ),
@@ -1101,9 +1342,8 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
 
   Widget _buildTaskCard(TaskModel task, int index) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardBg = isDark ? const Color(0xFF3A3A3D) : Colors.grey[100];
     final onSurface = Theme.of(context).colorScheme.onSurface;
-    final cardBorder = isDark ? const Color(0xFF4A4A4D) : Colors.grey[300]!;
+    
     return GestureDetector(
       onLongPressStart: (details) => _showTaskMenu(
         context: context,
@@ -1112,30 +1352,54 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
       ),
       child: Container(
         decoration: BoxDecoration(
-          color: cardBg,
           borderRadius: BorderRadius.circular(34),
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: isDark
+                ? [Colors.white.withOpacity(0.12), Colors.white.withOpacity(0.03)]
+                : [Colors.white.withOpacity(0.8), Colors.white.withOpacity(0.4)],
+          ),
           border: Border.all(
-            color: cardBorder,
+            color: Colors.white.withOpacity(isDark ? 0.18 : 0.6),
             width: 1,
           ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(isDark ? 0.3 : 0.08),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
         ),
         child: Row(
           children: [
             InkWell(
-              onTap: () => toggleTaskCompletion(index),
+              onTap: () async {
+                if (!task.isCompleted) {
+                  await _checkStreakAndShowIsland(context);
+                }
+                toggleTaskCompletion(index);
+              },
               borderRadius: BorderRadius.circular(34),
               child: Container(
                 width: 55,
                 height: 55,
-                decoration: BoxDecoration(
+                decoration: inset.BoxDecoration(
                   shape: BoxShape.circle,
-                  color: task.isCompleted
-                      ? const Color.fromARGB(255, 117, 117, 117)
+                  color: task.isCompleted ? const Color(0xFF008CFF) : isDark
+                      ? Colors.grey
                       : Colors.white,
-                  border: task.isCompleted
-                      ? null
-                      : Border.all(
-                          color: const Color.fromARGB(255, 117, 117, 117)),
+                  boxShadow: [
+                    inset.BoxShadow(
+                      color: task.isCompleted 
+                          ? Colors.blue.shade700 
+                          : Colors.black.withOpacity(0.15),
+                      blurRadius: 6,
+                      offset: const Offset(0, 3),
+                      inset: true, 
+                    ),
+                  ],
                 ),
                 child: task.isCompleted
                     ? const Icon(Icons.check, color: Colors.white, size: 35)
@@ -1189,16 +1453,86 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
       ),
     );
   }
+
+  Future<void> _checkStreakAndShowIsland(BuildContext context) async {
+    final hasSubscription = await _hasActiveSubscription();
+    if (!hasSubscription) {
+      return;
+    }
+    final stats = await SecureStatisticsStorageService.getStats();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+
+    bool alreadyFinishedToday = false;
+    if (stats.lastCompletedDay != null) {
+      final lastDay = DateTime(
+        stats.lastCompletedDay!.year,
+        stats.lastCompletedDay!.month,
+        stats.lastCompletedDay!.day,
+      );
+      if (lastDay.isAtSameMomentAs(today)) {
+        alreadyFinishedToday = true;
+      }
+    }
+
+    if (!alreadyFinishedToday) {
+      final oldStreak = stats.streakDays;
+      final newStreak = oldStreak + 1;
+
+      await SecureStatisticsStorageService.saveStats(
+        StatisticsModel(
+          streakDays: newStreak,
+          lastCompletedDay: now,
+        ),
+      );
+
+      if (context.mounted) {
+        DynamicIslandStreak.show(
+          context,
+          oldStreak: oldStreak,
+          newStreak: newStreak,
+        );
+      }
+    }
+  }
+  Future<bool> _hasActiveSubscription() async {
+    bool isSubscribed = await SecureStorageService.isSubscribed();
+
+    final userId = Supabase.instance.client.auth.currentUser?.id;
+    if (userId != null) {
+      try {
+        final profileData = await Supabase.instance.client
+            .from('profiles')
+            .select('is_subscribed')
+            .eq('id', userId)
+            .maybeSingle();
+            
+        if (profileData != null) {
+          isSubscribed = profileData['is_subscribed'] ?? false;
+          await SecureStorageService.setSubscribed(isSubscribed);
+        }
+      } catch (e) {
+        print('[Subscription Check Error] $e');
+      }
+    }
+    
+    return isSubscribed;
+  }
 }
 
 class _AddGoalTaskSheet extends StatefulWidget {
-  final String goalEmoji;
+  final String initialGoalId;
   final TaskModel? existingTask;
-  final Function(String title, DateTime? reminderTime, Importance? importance,
-      String? emoji) onAddTask;
+  final Function(
+    String title,
+    DateTime? reminderTime,
+    Importance? importance,
+    String? emoji,
+    String? goalId,
+  ) onAddTask;
 
   const _AddGoalTaskSheet({
-    required this.goalEmoji,
+    required this.initialGoalId,
     this.existingTask,
     required this.onAddTask,
   });
@@ -1211,21 +1545,40 @@ class _AddGoalTaskSheetState extends State<_AddGoalTaskSheet> {
   final TextEditingController _titleController = TextEditingController();
   DateTime? _selectedReminderTime;
   Importance? _selectedImportance;
+  List<GoalModel> _goals = [];
+  String? _selectedGoalId;
   bool _isFormValid = false;
+  bool _allowPastDates = false;
 
   bool get _isEditing => widget.existingTask != null;
 
   @override
   void initState() {
     super.initState();
+    _selectedGoalId = widget.existingTask?.goalId ?? widget.initialGoalId;
     if (widget.existingTask != null) {
       final task = widget.existingTask!;
       _titleController.text = task.title;
       _selectedReminderTime = task.reminderTime;
       _selectedImportance = task.importance;
       _isFormValid = task.title.trim().isNotEmpty;
+      final reminder = task.reminderTime;
+      if (reminder != null) {
+        final now = DateTime.now();
+        final today = DateTime(now.year, now.month, now.day);
+        _allowPastDates = reminder.isBefore(today);
+      }
     }
     _titleController.addListener(_updateFormValidity);
+    _loadGoals();
+  }
+
+  Future<void> _loadGoals() async {
+    final goals = await SecureGoalsStorageService.getGoals();
+    if (!mounted) return;
+    setState(() {
+      _goals = goals;
+    });
   }
 
   @override
@@ -1241,48 +1594,23 @@ class _AddGoalTaskSheetState extends State<_AddGoalTaskSheet> {
     });
   }
 
-  Future<void> _pickDateTime() async {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-
-    final date = await showDatePicker(
-      context: context,
-      initialDate: _selectedReminderTime != null &&
-              !_selectedReminderTime!.isBefore(today)
-          ? _selectedReminderTime!
-          : today,
-      firstDate: today,
-      lastDate: DateTime(now.year + 5),
-    );
-    if (date == null || !mounted) return;
-
-    final time = await showTimePicker(
-      context: context,
-      initialTime: _selectedReminderTime != null
-          ? TimeOfDay.fromDateTime(_selectedReminderTime!)
-          : TimeOfDay.now(),
-    );
-    if (time == null) return;
-
-    setState(() {
-      _selectedReminderTime = DateTime(
-        date.year,
-        date.month,
-        date.day,
-        time.hour,
-        time.minute,
-      );
-    });
-  }
-
   Future<void> _submit() async {
     if (_titleController.text.trim().isEmpty) return;
+
+    String? emoji;
+    if (_selectedGoalId != null) {
+      final match = _goals.where((g) => g.id == _selectedGoalId);
+      if (match.isNotEmpty) {
+        emoji = match.first.emoji;
+      }
+    }
 
     widget.onAddTask(
       _titleController.text.trim(),
       _selectedReminderTime,
       _selectedImportance,
-      widget.goalEmoji,
+      emoji,
+      _selectedGoalId,
     );
 
     if (mounted) {
@@ -1294,9 +1622,6 @@ class _AddGoalTaskSheetState extends State<_AddGoalTaskSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final onSurface = theme.colorScheme.onSurface;
-    final surfaceVariant = theme.brightness == Brightness.dark
-        ? const Color(0xFF2A2A2A)
-        : const Color(0xFFF5F5F7);
     final headerText = _isEditing
         ? S.of(context).izmenzad
         : S.of(context).nvzad;
@@ -1306,15 +1631,15 @@ class _AddGoalTaskSheetState extends State<_AddGoalTaskSheet> {
 
     return Padding(
       padding: EdgeInsets.only(
-        bottom: MediaQuery.of(context).viewInsets.bottom,
+        left: 5,
+        right: 5,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 5,
       ),
       child: Container(
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
-          color: theme.colorScheme.surface,
-          borderRadius: const BorderRadius.vertical(
-            top: Radius.circular(34),
-          ),
+          color: theme.cardColor,
+          borderRadius: BorderRadius.circular(44),
           border: Border.all(
             color: Colors.grey.withOpacity(0.4),
             width: 1,
@@ -1336,6 +1661,7 @@ class _AddGoalTaskSheetState extends State<_AddGoalTaskSheet> {
               const SizedBox(height: 15),
               TextField(
                 controller: _titleController,
+                textCapitalization: TextCapitalization.sentences,
                 style: TextStyle(color: onSurface),
                 decoration: InputDecoration(
                   hintText: S.of(context).nzzad,
@@ -1361,116 +1687,39 @@ class _AddGoalTaskSheetState extends State<_AddGoalTaskSheet> {
                 ),
               ),
               const SizedBox(height: 10),
-              InkWell(
-                onTap: _pickDateTime,
-                borderRadius: BorderRadius.circular(34),
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 16, vertical: 14),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(34),
-                    border: Border.all(
-                      color: Colors.grey.withOpacity(0.4),
-                      width: 1,
-                    ),
-                  ),
-                  child: Text(
-                    _selectedReminderTime == null
-                        ? S.of(context).vvnap
-                        : '${_selectedReminderTime!.day.toString().padLeft(2, '0')}.'
-                          '${_selectedReminderTime!.month.toString().padLeft(2, '0')}.'
-                          '${_selectedReminderTime!.year} '
-                          '${_selectedReminderTime!.hour.toString().padLeft(2, '0')}:'
-                          '${_selectedReminderTime!.minute.toString().padLeft(2, '0')}',                    
-                    style: TextStyle(
-                      fontSize: 18,
-                      color: _selectedReminderTime == null
-                          ? const Color.fromARGB(255, 110, 110, 110)
-                          : onSurface,
-                    ),
-                  ),
-                ),
+              TaskDateTimePicker(
+                initialDate: _selectedReminderTime ?? DateTime.now(),
+                initialTime: _selectedReminderTime != null
+                    ? TimeOfDay.fromDateTime(_selectedReminderTime!)
+                    : TimeOfDay.now(),
+                allowPastDates: _allowPastDates,
+                notifyOnInit: _selectedReminderTime != null,
+                commitOnOpen: true,
+                placeholder: S.of(context).vvnap,
+                onChanged: (value) {
+                  setState(() => _selectedReminderTime = value);
+                },
               ),
-              const SizedBox(height: 10),
-              Text(
-                S.of(context).selectImportance,
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                  color: onSurface,
-                ),
+              const SizedBox(height: 18),
+              PriorityGoalPicker(
+                selectedImportance: _selectedImportance,
+                onImportanceChanged: (value) {
+                  setState(() => _selectedImportance = value);
+                },
+                goals: _goals,
+                selectedGoalId: _selectedGoalId,
+                onGoalChanged: (value) {
+                  setState(() => _selectedGoalId = value);
+                },
               ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: Importance.values.map((importance) {
-                  final selected = _selectedImportance == importance;
-
-                  return GestureDetector(
-                    onTap: () {
-                      setState(() {
-                        _selectedImportance = selected ? null : importance;
-                      });
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 10),
-                      decoration: BoxDecoration(
-                        color: selected
-                            ? _importanceColor(importance)
-                            : surfaceVariant,
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 12,
-                            height: 12,
-                            decoration: BoxDecoration(
-                              color: selected
-                                  ? Colors.white
-                                  : _importanceColor(importance),
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            _importanceLabel(context, importance),
-                            style: TextStyle(
-                              fontSize: 16,
-                              color: selected ? Colors.white : onSurface,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 15),
+              const SizedBox(height: 20),
               SizedBox(
                 width: double.infinity,
                 height: 50,
-                child: ElevatedButton(
+                child: WaveDialogButton(
+                  label: buttonText,
+                  filled: true,
                   onPressed: _isFormValid ? _submit : null,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: theme.colorScheme.primary,
-                    foregroundColor: theme.colorScheme.onPrimary,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(34),
-                    ),
-                  ),
-                  child: Text(
-                    buttonText,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
                 ),
               ),
             ],
@@ -1492,15 +1741,4 @@ Color _importanceColor(Importance importance) {
   }
 }
 
-String _importanceLabel(BuildContext context, Importance importance) {
-  switch (importance) {
-    case Importance.high:
-      return S.of(context).high;
-    case Importance.medium:
-      return S.of(context).medium;
-    case Importance.low:
-      return S.of(context).low;
-  }
-}
-
-// this code was written by maksy
+// this code was written by WAVES

@@ -1,0 +1,1454 @@
+import 'dart:math';
+import 'dart:ui';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:wave/generated/l10n.dart';
+import 'package:wave/main.dart';
+import 'package:wave/pages/homepage/goals/regulargoal/regulargoalPage.dart';
+import 'package:wave/services/reminder_sync.dart';
+import 'package:wave/pages/homepage/profile/settingapp/notifications.dart';
+import 'package:wave/services/data_sync_service.dart';
+import 'package:wave/storage/model/ai_chat_model.dart';
+import 'package:wave/storage/model/goal_model.dart';
+import 'package:wave/storage/model/money_goal_model.dart';
+import 'package:wave/storage/model/planner_model.dart';
+import 'package:wave/storage/secure.dart';
+import 'package:wave/storage/secure_ai.dart';
+import 'package:wave/storage/secure_goals.dart';
+import 'package:wave/storage/secure_money_goals.dart';
+import 'package:wave/storage/secure_planner.dart';
+import 'package:wave/storage/secure_statistics.dart';
+
+class ChatMessage {
+  final String text;
+  final bool isUser;
+
+  ChatMessage({required this.text, required this.isUser});
+}
+
+class WaveAi extends StatefulWidget {
+  final String? currentGoalId;
+
+  const WaveAi({super.key, this.currentGoalId});
+
+  @override
+  State<WaveAi> createState() => _WaveAiState();
+}
+
+class _WaveAiState extends State<WaveAi> with TickerProviderStateMixin {
+  final TextEditingController _controller = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+
+  List<ChatMessage> _messages = [];
+  bool _isLoading = false;
+  String _currentSessionId = DateTime.now().millisecondsSinceEpoch.toString();
+  bool _isMultiLine = false;
+
+  late AnimationController _glowController;
+
+  @override
+  void initState() {
+    super.initState();
+    _glowController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2500),
+    );
+    _loadInitialData();
+    _controller.addListener(_checkLines);
+  }
+
+  @override
+  void dispose() {
+    _glowController.dispose();
+    _controller.removeListener(_checkLines);
+    _controller.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _checkLines() {
+    final text = _controller.text;
+    final textSpan = TextSpan(
+      text: text,
+      style: const TextStyle(fontSize: 18),
+    );
+    
+    final textWidth = MediaQuery.of(context).size.width - 80 - 22 - 70;
+
+    final tp = TextPainter(
+      text: textSpan,
+      textDirection: TextDirection.ltr,
+      maxLines: null,
+    );
+    tp.layout(maxWidth: textWidth > 0 ? textWidth : 200);
+
+    final hasMultipleLines = tp.didExceedMaxLines || text.contains('\n') || tp.height > 25;
+
+    if (hasMultipleLines != _isMultiLine) {
+      setState(() {
+        _isMultiLine = hasMultipleLines;
+      });
+    }
+  }
+
+  Future<void> _loadInitialData() async {
+    await CryptoEngine.initLocalKey();
+    await DataSyncService.downloadAllDataFromServer();
+    _startNewChat();
+  }
+
+  void _startNewChat() {
+    if (mounted) {
+      setState(() {
+        _messages.clear();
+        _currentSessionId = DateTime.now().millisecondsSinceEpoch.toString();
+      });
+    }
+  }
+
+  Future<void> _deleteSession(String sessionId) async {
+    await SecureAiStorageService.deleteSession(sessionId);
+    await DataSyncService.sendAllDataToServer();
+
+    if (_currentSessionId == sessionId) {
+      _startNewChat();
+    }
+  }
+
+  void _copyToClipboard(String text) {
+    Clipboard.setData(ClipboardData(text: text));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(S.of(context).skop),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  Future<void> _sendMessage() async {
+    final text = _controller.text.trim();
+    if (text.isEmpty || _isLoading) return;
+
+    FocusScope.of(context).unfocus();
+    _controller.clear();
+
+    if (mounted) {
+      setState(() {
+        _messages.add(ChatMessage(text: text, isUser: true));
+        _isLoading = true;
+      });
+      _glowController.repeat();
+      _scrollToBottom();
+    }
+
+    await SecureAiStorageService.saveMessage(
+      sessionId: _currentSessionId,
+      text: text,
+      isUser: true,
+    );
+    DataSyncService.sendAllDataToServer();
+
+    try {
+      final existingGoals = await SecureGoalsStorageService.getGoals();
+      final goalsJson = existingGoals.map((g) => g.toJson()).toList();
+
+      final existingMoneyGoals = await SecureMoneyGoalsStorageService.getGoals();
+      final moneyGoalsJson = existingMoneyGoals.map((g) => g.toJson()).toList();
+
+      List<Map<String, dynamic>> tasksJson = [];
+      if (widget.currentGoalId != null) {
+        final currentTasks = await SecureGoalsStorageService.getGoalTasks(widget.currentGoalId!);
+        tasksJson = currentTasks.map((t) => t.toJson()).toList();
+      } else {
+        for (final goal in existingGoals) {
+          final gTasks = await SecureGoalsStorageService.getGoalTasks(goal.id);
+          tasksJson.addAll(gTasks.map((t) => t.toJson()));
+        }
+      }
+
+      final plannerTasks = await SecurePlannerStorageService.getTasks();
+      final plannerTasksJson = plannerTasks.map((t) => t.toJson()).toList();
+      final stats = await SecureStatisticsStorageService.getStats();
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+
+      final periodStart = today.subtract(Duration(days: today.weekday - 1));
+      final periodEnd = periodStart.add(const Duration(days: 6, hours: 23, minutes: 59, seconds: 59));
+
+      List<TaskModel> goalTasks = [];
+      for (var goal in existingGoals) {
+        final tasks = await SecureGoalsStorageService.getGoalTasks(goal.id);
+        goalTasks.addAll(tasks);
+      }
+
+      String getPeriodOfDay(int hour) {
+        if (hour >= 6 && hour < 12) return S.of(context).morn;
+        if (hour >= 12 && hour < 18) return S.of(context).day;
+        if (hour >= 18 && hour < 23) return S.of(context).evn;
+        return S.of(context).night;
+      }
+
+      String getDayName(int dayOfWeek) {
+        switch (dayOfWeek) {
+          case 1: return S.of(context).pn;
+          case 2: return S.of(context).vt;
+          case 3: return S.of(context).sr;
+          case 4: return S.of(context).cht;
+          case 5: return S.of(context).pt;
+          case 6: return S.of(context).sb;
+          case 7: return S.of(context).vs;
+          default: return "-";
+        }
+      }
+
+      int completedCount = 0;
+      int totalCount = 0;
+      Map<DateTime, int> periodActivityCount = {};
+      Map<String, int> periodOfDayCount = {
+        S.of(context).morn: 0,
+        S.of(context).day: 0,
+        S.of(context).evn: 0,
+        S.of(context).night: 0,
+      };
+
+      for (var task in plannerTasks) {
+        final taskDate = DateTime(task.date.year, task.date.month, task.date.day);
+
+        if (!taskDate.isBefore(periodStart) && !taskDate.isAfter(periodEnd)) {
+          totalCount++;
+          if (task.completed) {
+            completedCount++;
+            periodActivityCount[taskDate] = (periodActivityCount[taskDate] ?? 0) + 1;
+
+            final period = getPeriodOfDay(task.time.hour);
+            periodOfDayCount[period] = (periodOfDayCount[period] ?? 0) + 1;
+          }
+        }
+      }
+
+      for (var task in goalTasks) {
+        if (task.reminderTime != null) {
+          final taskDate = DateTime(task.reminderTime!.year, task.reminderTime!.month, task.reminderTime!.day);
+
+          if (!taskDate.isBefore(periodStart) && !taskDate.isAfter(periodEnd)) {
+            totalCount++;
+            if (task.isCompleted) {
+              completedCount++;
+              periodActivityCount[taskDate] = (periodActivityCount[taskDate] ?? 0) + 1;
+
+              final period = getPeriodOfDay(task.reminderTime!.hour);
+              periodOfDayCount[period] = (periodOfDayCount[period] ?? 0) + 1;
+            }
+          }
+        }
+      }
+
+      int productivityPercent = totalCount > 0 ? ((completedCount / totalCount) * 100).round() : 0;
+
+      int maxCount = 0;
+      DateTime? bestDate;
+      periodActivityCount.forEach((date, count) {
+        if (count > maxCount) {
+          maxCount = count;
+          bestDate = date;
+        }
+      });
+
+      String mostProductiveDay = (maxCount > 0 && bestDate != null) ? getDayName(bestDate!.weekday) : "-";
+
+      int maxPeriodCount = 0;
+      String peakActivityPeriod = "-";
+      periodOfDayCount.forEach((period, count) {
+        if (count > maxPeriodCount) {
+          maxPeriodCount = count;
+          peakActivityPeriod = period;
+        }
+      });
+
+      final response = await Supabase.instance.client.functions.invoke(
+        'clever-endpoint',
+        body: {
+          'messages': _messages.map((m) => {
+            'role': m.isUser ? 'user' : 'assistant',
+            'content': m.text,
+          }).toList(),
+          'goals': goalsJson,
+          'moneyGoals': moneyGoalsJson,
+          'currentGoalId': widget.currentGoalId,
+          'tasks': tasksJson,
+          'plannerTasks': plannerTasksJson,
+          'userStats': {
+            'streakDays': stats.streakDays,
+            'lastCompletedDay': stats.lastCompletedDay?.toIso8601String(),
+            'completedTasks': completedCount,
+            'totalTasks': totalCount,
+            'productivityPercent': productivityPercent,
+            'mostProductiveDay': mostProductiveDay,
+            'peakActivityPeriod': peakActivityPeriod,
+          },
+        },
+      );
+
+      final data = response.data as Map<String, dynamic>? ?? {};
+      
+      List<dynamic> actionsList = [];
+      if (data['actions'] != null) {
+        actionsList = data['actions'] as List<dynamic>;
+      } else if (data['action'] != null) {
+        actionsList = [{'action': data['action'], 'args': data['args']}];
+      }
+
+      for (final item in actionsList) {
+        final String action = item['action'] ?? '';
+        final args = item['args'];
+        if (args == null) continue;
+
+        if (action == 'create_goal') {
+          final newGoal = GoalModel(
+            name: args['name'] ?? '👍',
+            emoji: args['emoji'] ?? '🎯',
+            date: args['date'] ?? '',
+            progress: 0.0,
+          );
+          await SecureGoalsStorageService.saveGoal(newGoal);
+          await DataSyncService.uploadSingleRegularGoal(newGoal);
+        }
+
+        if (action == 'pin_goal') {
+          final String goalId = args['goalId'] ?? '';
+          final bool pinState = args['pinState'] ?? true;
+          final targetGoal = existingGoals.firstWhere(
+            (g) => g.id == goalId,
+            orElse: () => GoalModel(name: '', emoji: '', date: '', progress: 0),
+          );
+          if (targetGoal.id.isNotEmpty) {
+            final updatedGoal = targetGoal.copyWith(pinned: pinState);
+            await SecureGoalsStorageService.updateGoal(updatedGoal);
+            await DataSyncService.uploadSingleRegularGoal(updatedGoal);
+          }
+        }
+
+        if (action == 'delete_goal') {
+          final String goalId = args['goalId'] ?? '';
+          if (goalId.isNotEmpty) {
+            try {
+              final goalTasks = await SecureGoalsStorageService.getGoalTasks(goalId);
+              await cancelTaskReminders(goalTasks.map((t) => t.id));
+            } catch (_) {}
+            await SecureGoalsStorageService.deleteGoal(goalId);
+            await DataSyncService.sendAllDataToServer();
+          }
+        }
+
+        if (action == 'edit_goal') {
+          final String goalId = args['goalId'] ?? '';
+          final targetGoal = existingGoals.firstWhere(
+            (g) => g.id == goalId,
+            orElse: () => GoalModel(name: '', emoji: '', date: '', progress: 0),
+          );
+          if (targetGoal.id.isNotEmpty) {
+            final updatedGoal = targetGoal.copyWith(
+              name: args['name'] ?? targetGoal.name,
+              emoji: args['emoji'] ?? targetGoal.emoji,
+              date: args['date'] ?? targetGoal.date,
+              progress: (args['progress'] as num?)?.toDouble() ?? targetGoal.progress,
+            );
+            await SecureGoalsStorageService.updateGoal(updatedGoal);
+            await DataSyncService.uploadSingleRegularGoal(updatedGoal);
+          }
+        }
+
+        if (action == 'create_money_goal') {
+          final targetAmt = (args['targetAmount'] as num?)?.toDouble() ?? 0.0;
+          final currentAmt = (args['currentAmount'] as num?)?.toDouble() ?? 0.0;
+          final double calcProgress = targetAmt > 0 ? (currentAmt / targetAmt).clamp(0.0, 1.0) : 0.0;
+
+          final newMoneyGoal = MoneyGoalModel(
+            targetAmount: targetAmt,
+            currentAmount: currentAmt,
+            currency: args['currency'] ?? '₽',
+            targetDate: args['targetDate'] ?? '',
+            progress: calcProgress,
+          );
+          await SecureMoneyGoalsStorageService.saveGoal(newMoneyGoal);
+          await DataSyncService.sendAllDataToServer();
+        }
+
+        if (action == 'edit_money_goal') {
+          final String goalId = args['goalId'] ?? '';
+          final target = existingMoneyGoals.firstWhere(
+            (g) => g.id == goalId,
+            orElse: () => MoneyGoalModel(targetAmount: 0, currentAmount: 0, currency: '', targetDate: ''),
+          );
+          if (target.id.isNotEmpty) {
+            final updatedTargetAmt = (args['targetAmount'] as num?)?.toDouble() ?? target.targetAmount;
+            final updatedCurrentAmt = (args['currentAmount'] as num?)?.toDouble() ?? target.currentAmount;
+            final double calcProgress = updatedTargetAmt > 0 ? (updatedCurrentAmt / updatedTargetAmt).clamp(0.0, 1.0) : 0.0;
+
+            final updated = target.copyWith(
+              targetAmount: updatedTargetAmt,
+              currentAmount: updatedCurrentAmt,
+              currency: args['currency'] ?? target.currency,
+              targetDate: args['targetDate'] ?? target.targetDate,
+              progress: (args['progress'] as num?)?.toDouble() ?? calcProgress,
+              pinned: args['pinned'] ?? target.pinned,
+            );
+            await SecureMoneyGoalsStorageService.updateGoal(updated);
+            await DataSyncService.sendAllDataToServer();
+          }
+        }
+
+        if (action == 'delete_money_goal') {
+          final String goalId = args['goalId'] ?? '';
+          if (goalId.isNotEmpty) {
+            await SecureMoneyGoalsStorageService.deleteGoal(goalId);
+            await DataSyncService.sendAllDataToServer();
+          }
+        }
+
+        if (action == 'create_task' || action == 'edit_task' || action == 'toggle_task_completion' || action == 'delete_task') {
+          String? targetGoalId = args['goalId'] ?? widget.currentGoalId;
+          final String taskId = args['taskId'] ?? '';
+
+          if ((targetGoalId == null || targetGoalId.isEmpty) && taskId.isNotEmpty) {
+            for (final goal in existingGoals) {
+              final gTasks = await SecureGoalsStorageService.getGoalTasks(goal.id);
+              if (gTasks.any((t) => t.id == taskId)) {
+                targetGoalId = goal.id;
+                break;
+              }
+            }
+          }
+
+          if (action == 'create_task' && targetGoalId != null) {
+            Importance? importance;
+            if (args['importance'] == 'high') importance = Importance.high;
+            if (args['importance'] == 'medium') importance = Importance.medium;
+            if (args['importance'] == 'low') importance = Importance.low;
+
+            DateTime? reminderTime;
+            if (args['reminderTime'] != null && (args['reminderTime'] as String).isNotEmpty) {
+              reminderTime = DateTime.tryParse(args['reminderTime']);
+            }
+
+            if (reminderTime == null && (args['time'] != null || args['date'] != null)) {
+              final now = DateTime.now();
+              int year = now.year;
+              int month = now.month;
+              int day = now.day;
+              int hour = 12;
+              int minute = 0;
+
+              if (args['date'] != null && (args['date'] as String).isNotEmpty) {
+                final dateParts = (args['date'] as String).split('.');
+                if (dateParts.length == 3) {
+                  day = int.tryParse(dateParts[0]) ?? day;
+                  month = int.tryParse(dateParts[1]) ?? month;
+                  year = int.tryParse(dateParts[2]) ?? year;
+                }
+              }
+
+              if (args['time'] != null && (args['time'] as String).isNotEmpty) {
+                final timeParts = (args['time'] as String).split(':');
+                if (timeParts.length == 2) {
+                  hour = int.tryParse(timeParts[0]) ?? hour;
+                  minute = int.tryParse(timeParts[1]) ?? minute;
+                }
+              }
+
+              reminderTime = DateTime(year, month, day, hour, minute);
+            }
+
+            final newTask = TaskModel(
+              title: args['title'] ?? '👍',
+              reminderTime: reminderTime,
+              importance: importance,
+              goalId: targetGoalId,
+            );
+
+            await SecureGoalsStorageService.saveGoalTask(targetGoalId, newTask);
+            if (reminderTime != null) {
+              await TaskNotificationService.scheduleTaskReminder(
+                taskId: newTask.id,
+                taskTitle: newTask.title,
+                reminderTime: reminderTime,
+              );
+            }
+            await DataSyncService.sendAllDataToServer();
+          }
+
+          if (action == 'edit_task' && targetGoalId != null && taskId.isNotEmpty) {
+            final tasks = await SecureGoalsStorageService.getGoalTasks(targetGoalId);
+            final targetTask = tasks.firstWhere((t) => t.id == taskId, orElse: () => TaskModel(title: ''));
+
+            if (targetTask.id.isNotEmpty) {
+              Importance? importance = targetTask.importance;
+              if (args['importance'] == 'high') importance = Importance.high;
+              if (args['importance'] == 'medium') importance = Importance.medium;
+              if (args['importance'] == 'low') importance = Importance.low;
+
+              DateTime? reminderTime = targetTask.reminderTime;
+              if (args['reminderTime'] != null && (args['reminderTime'] as String).isNotEmpty) {
+                reminderTime = DateTime.tryParse(args['reminderTime']);
+              }
+
+              final updatedTask = targetTask.copyWith(
+                title: args['title'] ?? targetTask.title,
+                importance: importance,
+                reminderTime: reminderTime,
+              );
+
+              await SecureGoalsStorageService.updateGoalTask(targetGoalId, updatedTask);
+              if (!updatedTask.isCompleted && updatedTask.reminderTime != null) {
+                await TaskNotificationService.scheduleTaskReminder(
+                  taskId: updatedTask.id,
+                  taskTitle: updatedTask.title,
+                  reminderTime: updatedTask.reminderTime!,
+                );
+              } else {
+                await TaskNotificationService.cancelTaskReminder(updatedTask.id);
+              }
+              await DataSyncService.sendAllDataToServer();
+            }
+          }
+
+          if (action == 'toggle_task_completion' && targetGoalId != null && taskId.isNotEmpty) {
+            final bool isCompleted = args['isCompleted'] ?? true;
+            final tasks = await SecureGoalsStorageService.getGoalTasks(targetGoalId);
+            final targetTask = tasks.firstWhere((t) => t.id == taskId, orElse: () => TaskModel(title: ''));
+
+            if (targetTask.id.isNotEmpty) {
+              final updatedTask = targetTask.copyWith(isCompleted: isCompleted);
+              if (isCompleted) {
+                await TaskNotificationService.cancelTaskReminder(taskId);
+              } else if (updatedTask.reminderTime != null) {
+                await TaskNotificationService.scheduleTaskReminder(
+                  taskId: updatedTask.id,
+                  taskTitle: updatedTask.title,
+                  reminderTime: updatedTask.reminderTime!,
+                );
+              }
+              await SecureGoalsStorageService.updateGoalTask(targetGoalId, updatedTask);
+              await DataSyncService.sendAllDataToServer();
+            }
+          }
+
+          if (action == 'delete_task' && targetGoalId != null && taskId.isNotEmpty) {
+            await TaskNotificationService.cancelTaskReminder(taskId);
+            await SecureGoalsStorageService.deleteGoalTask(targetGoalId, taskId);
+            await DataSyncService.sendAllDataToServer();
+          }
+        }
+
+        if (action == 'create_planner_task') {
+          Importance? importance;
+          if (args['importance'] == 'high') importance = Importance.high;
+          if (args['importance'] == 'medium') importance = Importance.medium;
+          if (args['importance'] == 'low') importance = Importance.low;
+
+          DateTime parsedDate = DateTime.now();
+          if (args['date'] != null && (args['date'] as String).isNotEmpty) {
+            final parts = (args['date'] as String).split('.');
+            if (parts.length == 3) {
+              parsedDate = DateTime(
+                int.tryParse(parts[2]) ?? parsedDate.year,
+                int.tryParse(parts[1]) ?? parsedDate.month,
+                int.tryParse(parts[0]) ?? parsedDate.day,
+              );
+            }
+          }
+
+          TimeOfDay parsedTime = const TimeOfDay(hour: 12, minute: 0);
+          if (args['time'] != null && (args['time'] as String).isNotEmpty) {
+            final parts = (args['time'] as String).split(':');
+            if (parts.length == 2) {
+              parsedTime = TimeOfDay(
+                hour: int.tryParse(parts[0]) ?? 12,
+                minute: int.tryParse(parts[1]) ?? 0,
+              );
+            }
+          }
+
+          final newPlannerTask = PlannerTask(
+            id: DateTime.now().millisecondsSinceEpoch.toString() + (actionsList.indexOf(item)).toString(),
+            title: args['title'] ?? '👍',
+            date: parsedDate,
+            time: parsedTime,
+            importance: importance,
+            completed: false,
+          );
+
+          await SecurePlannerStorageService.saveTask(newPlannerTask);
+          await TaskNotificationService.scheduleTaskReminder(
+            taskId: newPlannerTask.id,
+            taskTitle: newPlannerTask.title,
+            reminderTime: DateTime(newPlannerTask.date.year, newPlannerTask.date.month,
+                newPlannerTask.date.day, newPlannerTask.time.hour, newPlannerTask.time.minute),
+          );
+          await DataSyncService.sendAllDataToServer();
+        }
+
+        if (action == 'edit_planner_task') {
+          final String taskId = args['taskId'] ?? '';
+          final currentPlannerTasks = await SecurePlannerStorageService.getTasks();
+          final targetTask = currentPlannerTasks.firstWhere(
+            (t) => t.id == taskId,
+            orElse: () => PlannerTask(id: '', title: '', date: DateTime.now(), time: const TimeOfDay(hour: 0, minute: 0)),
+          );
+
+          if (targetTask.id.isNotEmpty) {
+            Importance? importance = targetTask.importance;
+            if (args['importance'] == 'high') importance = Importance.high;
+            if (args['importance'] == 'medium') importance = Importance.medium;
+            if (args['importance'] == 'low') importance = Importance.low;
+
+            DateTime parsedDate = targetTask.date;
+            if (args['date'] != null && (args['date'] as String).isNotEmpty) {
+              final parts = (args['date'] as String).split('.');
+              if (parts.length == 3) {
+                parsedDate = DateTime(
+                  int.tryParse(parts[2]) ?? parsedDate.year,
+                  int.tryParse(parts[1]) ?? parsedDate.month,
+                  int.tryParse(parts[0]) ?? parsedDate.day,
+                );
+              }
+            }
+
+            TimeOfDay parsedTime = targetTask.time;
+            if (args['time'] != null && (args['time'] as String).isNotEmpty) {
+              final parts = (args['time'] as String).split(':');
+              if (parts.length == 2) {
+                parsedTime = TimeOfDay(
+                  hour: int.tryParse(parts[0]) ?? parsedTime.hour,
+                  minute: int.tryParse(parts[1]) ?? parsedTime.minute,
+                );
+              }
+            }
+
+            final updatedTask = targetTask.copyWith(
+              title: args['title'] ?? targetTask.title,
+              date: parsedDate,
+              time: parsedTime,
+              importance: importance,
+            );
+
+            await SecurePlannerStorageService.updateTask(updatedTask);
+            if (!updatedTask.completed) {
+              await TaskNotificationService.scheduleTaskReminder(
+                taskId: updatedTask.id,
+                taskTitle: updatedTask.title,
+                reminderTime: DateTime(updatedTask.date.year, updatedTask.date.month,
+                    updatedTask.date.day, updatedTask.time.hour, updatedTask.time.minute),
+              );
+            }
+            await DataSyncService.sendAllDataToServer();
+          }
+        }
+
+        if (action == 'duplicate_planner_task') {
+          final String taskId = args['taskId'] ?? '';
+          final currentPlannerTasks = await SecurePlannerStorageService.getTasks();
+          final targetTask = currentPlannerTasks.firstWhere(
+            (t) => t.id == taskId,
+            orElse: () => PlannerTask(id: '', title: '', date: DateTime.now(), time: const TimeOfDay(hour: 0, minute: 0)),
+          );
+
+          if (targetTask.id.isNotEmpty) {
+            DateTime targetDate = targetTask.date.add(const Duration(days: 1));
+            if (args['targetDate'] != null && (args['targetDate'] as String).isNotEmpty) {
+              final parts = (args['targetDate'] as String).split('.');
+              if (parts.length == 3) {
+                targetDate = DateTime(
+                  int.tryParse(parts[2]) ?? targetDate.year,
+                  int.tryParse(parts[1]) ?? targetDate.month,
+                  int.tryParse(parts[0]) ?? targetDate.day,
+                );
+              }
+            }
+
+            final duplicatedTask = PlannerTask(
+              id: DateTime.now().millisecondsSinceEpoch.toString() + (actionsList.indexOf(item)).toString(),
+              title: targetTask.title,
+              date: targetDate,
+              time: targetTask.time,
+              importance: targetTask.importance,
+              completed: false,
+            );
+
+            await SecurePlannerStorageService.saveTask(duplicatedTask);
+            await TaskNotificationService.scheduleTaskReminder(
+              taskId: duplicatedTask.id,
+              taskTitle: duplicatedTask.title,
+              reminderTime: DateTime(duplicatedTask.date.year, duplicatedTask.date.month,
+                  duplicatedTask.date.day, duplicatedTask.time.hour, duplicatedTask.time.minute),
+            );
+            await DataSyncService.sendAllDataToServer();
+          }
+        }
+
+        if (action == 'toggle_planner_task_completion') {
+          final String taskId = args['taskId'] ?? '';
+          final bool isCompleted = args['completed'] ?? true;
+          final currentPlannerTasks = await SecurePlannerStorageService.getTasks();
+          final targetTask = currentPlannerTasks.firstWhere(
+            (t) => t.id == taskId,
+            orElse: () => PlannerTask(id: '', title: '', date: DateTime.now(), time: const TimeOfDay(hour: 0, minute: 0)),
+          );
+
+          if (targetTask.id.isNotEmpty) {
+            final updatedTask = targetTask.copyWith(completed: isCompleted);
+            if (isCompleted) {
+              await TaskNotificationService.cancelTaskReminder(taskId);
+            } else {
+              await TaskNotificationService.scheduleTaskReminder(
+                taskId: updatedTask.id,
+                taskTitle: updatedTask.title,
+                reminderTime: DateTime(updatedTask.date.year, updatedTask.date.month,
+                    updatedTask.date.day, updatedTask.time.hour, updatedTask.time.minute),
+              );
+            }
+            await SecurePlannerStorageService.updateTask(updatedTask);
+            await DataSyncService.sendAllDataToServer();
+          }
+        }
+
+        if (action == 'delete_planner_task') {
+          final String taskId = args['taskId'] ?? '';
+          if (taskId.isNotEmpty) {
+            await TaskNotificationService.cancelTaskReminder(taskId);
+            await SecurePlannerStorageService.deleteTask(taskId);
+            await DataSyncService.sendAllDataToServer();
+          }
+        }
+
+        if (action == 'set_app_theme') {
+          final String theme = args['theme'] ?? 'system';
+          ThemeMode mode = ThemeMode.system;
+          if (theme == 'light') mode = ThemeMode.light;
+          if (theme == 'dark') mode = ThemeMode.dark;
+
+          themeNotifier.value = mode;
+          await SecureStorageService.saveTheme(theme);
+        }
+
+        if (action == 'set_app_language') {
+          final String lang = args['language'] ?? 'ru';
+          await SecureStorageService.saveLanguage(lang);
+          localeNotifier.value = Locale(lang);
+        }
+
+        if (action == 'set_text_size') {
+          final double size = (args['size'] as num?)?.toDouble() ?? 16.0;
+          final clampedSize = size.clamp(12.0, 24.0);
+          textSizeNotifier.value = clampedSize;
+          await SecureStorageService.saveTextSize(clampedSize);
+        }
+
+        if (action == 'set_bold_text') {
+          final bool enabled = args['enabled'] ?? false;
+          boldTextOverrideNotifier.value = true;
+          boldTextNotifier.value = enabled;
+          await SecureStorageService.saveBoldText(enabled);
+        }
+
+        if (action == 'set_notification_setting') {
+          final String setting = args['setting'] ?? '';
+          final bool enabled = args['enabled'] ?? true;
+
+          if (setting == 'master') {
+            await NotificationPreferences.setNotificationsEnabled(enabled);
+            if (!enabled) {
+              await NotificationPreferences.setSoundEnabled(false);
+              await NotificationPreferences.setVibrationEnabled(false);
+              await NotificationPreferences.setShowTextEnabled(false);
+            }
+          } else if (setting == 'sound') {
+            await NotificationPreferences.setSoundEnabled(enabled);
+          } else if (setting == 'vibration') {
+            await NotificationPreferences.setVibrationEnabled(enabled);
+          } else if (setting == 'show_text') {
+            await NotificationPreferences.setShowTextEnabled(enabled);
+          }
+        }
+      }
+
+      String reply = data['response'] as String? ?? '👍';
+      if (reply.trim().isEmpty) {
+        reply = '👍';
+      }
+
+      if (mounted) {
+        setState(() {
+          _messages.add(ChatMessage(text: reply, isUser: false));
+        });
+      }
+
+      await SecureAiStorageService.saveMessage(
+        sessionId: _currentSessionId,
+        text: reply,
+        isUser: false,
+      );
+      DataSyncService.sendAllDataToServer();
+
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _messages.add(ChatMessage(
+            text: S.of(context).err,
+            isUser: false,
+          ));
+        });
+      }
+    } finally {
+      if (mounted) {
+        _glowController.stop();
+        setState(() {
+          _isLoading = false;
+        });
+        _scrollToBottom();
+      }
+    }
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          _scrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  Widget _buildHistoryDrawer(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
+    return Drawer(
+      backgroundColor: isDark ? const Color(0xFF1E1E22) : Colors.white,
+      child: SafeArea(
+        child: FutureBuilder<List<AiHistorySession>>(
+          future: SecureAiStorageService.getSessions(),
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const Center(child: CircularProgressIndicator(strokeWidth: 2.5));
+            }
+
+            final sessions = (snapshot.data ?? []).reversed.toList();
+
+            return Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        S.of(context).istorchat,
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold,
+                          color: theme.colorScheme.onSurface,
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.add_rounded, size: 28),
+                        tooltip: S.of(context).newchat,
+                        onPressed: () {
+                          _startNewChat();
+                          Navigator.pop(context);
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+                Divider(height: 1, color: Colors.grey.withOpacity(0.4)),
+                Expanded(
+                  child: sessions.isEmpty
+                      ? Center(
+                          child: Text(
+                            S.of(context).istorp,
+                            style: TextStyle(
+                              color: isDark ? Colors.white38 : Colors.black38,
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                          itemCount: sessions.length,
+                          itemBuilder: (context, index) {
+                            final session = sessions[index];
+                            final chatMessages = session.messages;
+
+                            final firstUserMessage = chatMessages.firstWhere(
+                              (m) => m.isUser,
+                              orElse: () => AiHistoryMessage(
+                                  text: S.of(context).newdial, isUser: true),
+                            );
+                            final isSelected = session.id == _currentSessionId;
+
+                            return Container(
+                              margin: const EdgeInsets.only(bottom: 6),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(16),
+                                child: Dismissible(
+                                  key: Key('ai_session_${session.id}'),
+                                  direction: DismissDirection.endToStart,
+                                  onDismissed: (_) async {
+                                    await _deleteSession(session.id);
+                                    setState(() {});
+                                  },
+                                  background: Container(
+                                    color: Colors.redAccent,
+                                    alignment: Alignment.centerRight,
+                                    padding: const EdgeInsets.only(right: 16),
+                                    child: const Icon(
+                                      Icons.delete_outline,
+                                      color: Colors.white,
+                                      size: 24,
+                                    ),
+                                  ),
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      color: isSelected
+                                          ? (isDark
+                                              ? const Color(0xFF2C2C32)
+                                              : Colors.blue.withOpacity(0.1))
+                                          : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(16),
+                                    ),
+                                    child: ListTile(
+                                      leading: Icon(
+                                        Icons.chat_bubble_outline_rounded,
+                                        size: 20,
+                                        color: isSelected
+                                            ? const Color.fromARGB(255, 0, 140, 255)
+                                            : theme.colorScheme.onSurface.withOpacity(0.6),
+                                      ),
+                                      title: Text(
+                                        firstUserMessage.text,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                                          color: theme.colorScheme.onSurface,
+                                        ),
+                                      ),
+                                      onTap: () {
+                                        setState(() {
+                                          _currentSessionId = session.id;
+                                          _messages.clear();
+                                          _messages.addAll(
+                                            chatMessages.map(
+                                              (m) => ChatMessage(
+                                                text: m.text,
+                                                isUser: m.isUser,
+                                              ),
+                                            ),
+                                          );
+                                        });
+                                        Navigator.pop(context);
+                                        _scrollToBottom();
+                                      },
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+                if (sessions.isNotEmpty) ...[
+                  Divider(height: 1, color: Colors.grey.withOpacity(0.4)),
+                  ListTile(
+                    title: Text(
+                      S.of(context).ochistitvse,
+                      style: const TextStyle(
+                        color: Colors.redAccent,
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    onTap: () async {
+                      await SecureAiStorageService.clearAll();
+                      await DataSyncService.sendAllDataToServer();
+                      _startNewChat();
+                      if (context.mounted) {
+                        Navigator.pop(context);
+                      }
+                    },
+                  ),
+                ],
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      key: _scaffoldKey,
+      drawer: _buildHistoryDrawer(context),
+      extendBody: true, 
+      appBar: AppBar(
+        toolbarHeight: 100,
+        titleSpacing: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_rounded, size: 28),
+          onPressed: () {
+            Navigator.maybePop(context);
+          },
+        ),
+        title: const Text(
+          "wave Ai",
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 26,
+            fontFamily: 'Nunito',
+            fontVariations: [
+              FontVariation('wdth', 115),
+              FontVariation('wght', 750),
+            ],
+          ),
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.add_rounded, size: 28),
+            onPressed: _startNewChat,
+            tooltip: S.of(context).newchat,
+          ),
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: IconButton(
+              icon: const Icon(Icons.history_rounded, size: 26),
+              onPressed: () {
+                _scaffoldKey.currentState?.openDrawer();
+              },
+              tooltip: S.of(context).history,
+            ),
+          ),
+        ],
+      ),
+      body: Stack(
+        children: [
+          _messages.isEmpty && !_isLoading
+              ? Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(
+                        Icons.auto_awesome_rounded,
+                        size: 64,
+                        color: Color.fromARGB(255, 0, 140, 255),
+                      ),
+                      const SizedBox(height: 28),
+                      Text(
+                        S.of(context).hello,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      Text(
+                        S.of(context).chem,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(height: 200),
+                    ],
+                  ),
+                )
+              : ListView.builder(
+                  controller: _scrollController,
+                  padding: const EdgeInsets.only(
+                    left: 16,
+                    right: 16,
+                    top: 10,
+                    bottom: 110,
+                  ),
+                  itemCount: _messages.length,
+                  itemBuilder: (context, index) {
+                    final message = _messages[index];
+
+                    if (message.isUser) {
+                      return Align(
+                        alignment: Alignment.centerRight,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Container(
+                              margin: const EdgeInsets.only(top: 6, bottom: 2),
+                              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                              constraints: BoxConstraints(
+                                maxWidth: MediaQuery.of(context).size.width * 0.75,
+                              ),
+                              decoration: const BoxDecoration(
+                                color: Color.fromARGB(255, 0, 140, 255),
+                                borderRadius: BorderRadius.only(
+                                  topLeft: Radius.circular(34),
+                                  topRight: Radius.circular(34),
+                                  bottomLeft: Radius.circular(34),
+                                  bottomRight: Radius.circular(4),
+                                ),
+                              ),
+                              child: Text(
+                                message.text,
+                                style: const TextStyle(fontSize: 18, color: Colors.white),
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.copy_rounded, size: 18),
+                              color: Colors.grey.shade500,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(),
+                              onPressed: () => _copyToClipboard(message.text),
+                              tooltip: S.of(context).copy,
+                            ),
+                          ],
+                        ),
+                      );
+                    }
+
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          MarkdownBody(
+                            data: message.text,
+                            selectable: true,
+                            styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+                              p: TextStyle(
+                                fontSize: 18,
+                                color: Theme.of(context).textTheme.bodyLarge?.color,
+                              ),
+                              code: TextStyle(
+                                backgroundColor: Colors.grey.withOpacity(0.15),
+                                fontSize: 14,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: IconButton(
+                              icon: const Icon(Icons.copy_rounded, size: 18),
+                              color: Colors.grey.shade500,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(),
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => _copyToClipboard(message.text),
+                              tooltip: S.of(context).copy,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+          AnimatedCustomGlow(
+            isLoading: _isLoading,
+            glowController: _glowController,
+          ),
+        ],
+      ),
+      bottomNavigationBar: Container(
+        color: Colors.transparent,
+        child: Padding(
+          padding: EdgeInsets.only(
+            left: 40,
+            right: 40,
+            top: 10,
+            bottom: max(40.0, MediaQuery.of(context).viewInsets.bottom + 10),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: Container(
+                  constraints: const BoxConstraints(
+                    minHeight: 70, 
+                  ),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).cardColor,
+                    borderRadius: BorderRadius.circular(35), 
+                    boxShadow: [
+                      BoxShadow(
+                        color: Theme.of(context).shadowColor,
+                        blurRadius: 10,
+                        offset: const Offset(0, 5),
+                      ),
+                    ],
+                  ),
+                  child: Stack(
+                    alignment: Alignment.bottomRight,
+                    children: [
+                      TextField(
+                        controller: _controller,
+                        textCapitalization: TextCapitalization.sentences,
+                        keyboardType: TextInputType.multiline,
+                        minLines: 1,
+                        maxLines: 6,
+                        textAlignVertical: TextAlignVertical.center,
+                        style: const TextStyle(fontSize: 18),
+                        decoration: InputDecoration(
+                          hintText: S.of(context).vvedzapros,
+                          hintStyle: const TextStyle(
+                            overflow: TextOverflow.ellipsis,
+                            fontSize: 18,
+                            color: Color.fromARGB(255, 110, 110, 110),
+                          ),
+                          border: InputBorder.none,
+                          contentPadding: const EdgeInsets.only(
+                            left: 22,
+                            right: 70,
+                            top: 21,
+                            bottom: 21,
+                          ),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(right: 9, bottom: 9),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 200),
+                          width: 52,
+                          height: 52,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF008CFF),
+                            shape: BoxShape.circle,
+                            boxShadow: _isMultiLine
+                                ? [] 
+                                : [
+                                    BoxShadow(
+                                      color: const Color(0xFF008CFF).withOpacity(0.5),
+                                      blurRadius: 22,
+                                      spreadRadius: 2,
+                                    ),
+                                  ],
+                          ),
+                          child: Material(
+                            color: Colors.transparent,
+                            shape: const CircleBorder(),
+                            clipBehavior: Clip.antiAlias,
+                            child: IconButton(
+                              onPressed: _sendMessage,
+                              padding: EdgeInsets.zero,
+                              icon: _isLoading
+                                  ? const SizedBox(
+                                      width: 22,
+                                      height: 22,
+                                      child: CircularProgressIndicator(
+                                        color: Colors.white,
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Icons.arrow_upward_rounded,
+                                      color: Colors.white,
+                                      size: 28,
+                                    ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class AnimatedCustomGlow extends StatefulWidget {
+  final bool isLoading;
+  final AnimationController glowController;
+
+  const AnimatedCustomGlow({
+    super.key,
+    required this.isLoading,
+    required this.glowController,
+  });
+
+  @override
+  State<AnimatedCustomGlow> createState() => _AnimatedCustomGlowState();
+}
+
+class _AnimatedCustomGlowState extends State<AnimatedCustomGlow>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _fadeController;
+
+  @override
+  void initState() {
+    super.initState();
+    _fadeController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 400),
+    );
+
+    if (widget.isLoading) {
+      _fadeController.forward();
+    }
+  }
+
+  @override
+  void didUpdateWidget(AnimatedCustomGlow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isLoading != oldWidget.isLoading) {
+      if (widget.isLoading) {
+        _fadeController.forward();
+      } else {
+        _fadeController.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _fadeController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return AnimatedBuilder(
+      animation: Listenable.merge([
+        widget.glowController,
+        _fadeController,
+      ]),
+      builder: (context, child) {
+        final progress = widget.glowController.value;
+        final fadeValue = _fadeController.value;
+
+        if (fadeValue == 0) return const SizedBox.shrink();
+
+        return IgnorePointer(
+          child: CustomPaint(
+            size: Size.infinite,
+            painter: WaveGlowPainter(
+              progress: progress,
+              fade: fadeValue,
+              isDark: isDark,
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class WaveGlowPainter extends CustomPainter {
+  final double progress;
+  final double fade;
+  final bool isDark;
+
+  WaveGlowPainter({
+    required this.progress,
+    required this.fade,
+    this.isDark = false,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (fade <= 0) return;
+
+    final double baseHeight = 180 * fade;
+    final double waveHeight = 22 * fade;
+    final double phase = progress * 2 * pi;
+
+    final List<Color> colors1 = isDark
+        ? [
+            const Color(0xFF00E5FF).withOpacity((0.35 + (sin(phase) * 0.05)) * fade),
+            const Color(0xFF0072FF).withOpacity((0.15 + (sin(phase) * 0.03)) * fade),
+            Colors.transparent,
+          ]
+        : [
+            const Color(0xFF008CFF).withOpacity((0.35 + (sin(phase) * 0.05)) * fade),
+            const Color(0xFF008CFF).withOpacity((0.10 + (sin(phase) * 0.03)) * fade),
+            Colors.transparent,
+          ];
+
+    final List<Color> colors2 = isDark
+        ? [
+            const Color(0xFF00A2FF).withOpacity((0.48 + (sin(phase) * 0.06)) * fade),
+            const Color(0xFF00E5FF).withOpacity((0.18 + (sin(phase) * 0.03)) * fade),
+            Colors.transparent,
+          ]
+        : [
+            const Color(0xFF008CFF).withOpacity((0.45 + (sin(phase) * 0.05)) * fade),
+            const Color(0xFF008CFF).withOpacity((0.15 + (sin(phase) * 0.03)) * fade),
+            Colors.transparent,
+          ];
+
+    final path1 = Path();
+    path1.moveTo(0, size.height);
+    for (double x = 0; x <= size.width; x += 2) {
+      final y = size.height - (baseHeight * 0.88) +
+          sin(phase + (x / size.width) * 2 * pi) * waveHeight;
+      path1.lineTo(x, y);
+    }
+    path1.lineTo(size.width, size.height);
+    path1.close();
+
+    final paint1 = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.bottomCenter,
+        end: Alignment.topCenter,
+        colors: colors1,
+      ).createShader(
+        Rect.fromLTWH(0, size.height - baseHeight - waveHeight, size.width, baseHeight + waveHeight),
+      );
+
+    canvas.drawPath(path1, paint1);
+
+    final path2 = Path();
+    path2.moveTo(0, size.height);
+    for (double x = 0; x <= size.width; x += 2) {
+      final y = size.height - baseHeight +
+          sin(phase * 1.4 + (x / size.width) * 2.8 * pi) * (waveHeight * 0.85);
+      path2.lineTo(x, y);
+    }
+    path2.lineTo(size.width, size.height);
+    path2.close();
+
+    final paint2 = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.bottomCenter,
+        end: Alignment.topCenter,
+        colors: colors2,
+      ).createShader(
+        Rect.fromLTWH(0, size.height - baseHeight - waveHeight, size.width, baseHeight + waveHeight),
+      );
+
+    canvas.drawPath(path2, paint2);
+  }
+
+  @override
+  bool shouldRepaint(covariant WaveGlowPainter oldDelegate) {
+    return oldDelegate.progress != progress ||
+        oldDelegate.fade != fade ||
+        oldDelegate.isDark != isDark;
+  }
+}
+
+// this code was written by maksy

@@ -48,14 +48,22 @@ class MoneyGoalModel {
   }
 
   factory MoneyGoalModel.fromJson(Map<String, dynamic> json) {
+    num readNum(Object? a, Object? b) {
+      final v = a ?? b;
+      if (v is num) return v;
+      return num.tryParse('$v') ?? 0;
+    }
+
     return MoneyGoalModel(
-      id: json['id'] as String,
-      targetAmount: (json['target_amount'] ?? json['targetAmount'] as num).toDouble(),
-      currentAmount: (json['current_amount'] ?? json['currentAmount'] as num).toDouble(),
-      currency: (json['currency'] ?? '') as String,
-      targetDate: (json['target_date'] ?? json['targetDate'] ?? '') as String,
-      progress: (json['progress'] as num?)?.toDouble() ?? 0.0,
-      pinned: json['pinned'] as bool? ?? false,
+      id: (json['id'] ?? '').toString(),
+      targetAmount: readNum(json['target_amount'], json['targetAmount']).toDouble(),
+      currentAmount: readNum(json['current_amount'], json['currentAmount']).toDouble(),
+      currency: (json['currency'] ?? '').toString(),
+      targetDate: (json['target_date'] ?? json['targetDate'] ?? '').toString(),
+      progress: (json['progress'] as num?)?.toDouble() ??
+          double.tryParse('${json['progress']}') ??
+          0.0,
+      pinned: json['pinned'] == true || json['pinned'] == 'true',
     );
   }
 
@@ -80,4 +88,4 @@ class MoneyGoalModel {
   }
 }
 
-// this code was written by maksy
+// this code was written by WAVES

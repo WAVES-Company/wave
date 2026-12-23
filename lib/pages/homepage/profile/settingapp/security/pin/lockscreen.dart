@@ -117,7 +117,14 @@ class _LockScreenState extends State<LockScreen> {
         height: 75,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          color: Colors.grey.withOpacity(0.15),
+          color: Theme.of(context).cardColor,
+          boxShadow: [
+            BoxShadow(
+              color: Theme.of(context).shadowColor,
+              blurRadius: 10,
+              offset: const Offset(0, 5),
+            ),
+          ],
         ),
         child: Center(
           child: Text(val, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w400)),
@@ -132,6 +139,18 @@ class _LockScreenState extends State<LockScreen> {
     final title = widget.isSetup
         ? (_isConfirming ? S.of(context).repeatPin : S.of(context).setPin)
         : S.of(context).enterPin;
+
+    final cardDecoration = BoxDecoration(
+      shape: BoxShape.circle,
+      color: Theme.of(context).cardColor,
+      boxShadow: [
+        BoxShadow(
+          color: Theme.of(context).shadowColor,
+          blurRadius: 10,
+          offset: const Offset(0, 5),
+        ),
+      ],
+    );
 
     return Scaffold(
       body: SafeArea(
@@ -163,11 +182,9 @@ class _LockScreenState extends State<LockScreen> {
                     GestureDetector(
                       onTap: _tryBiometrics,
                       child: Container(
-                        width: 75, height: 75,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Colors.grey.withOpacity(0.15),
-                        ),
+                        width: 75,
+                        height: 75,
+                        decoration: cardDecoration,
                         child: const Icon(Icons.fingerprint, size: 32),
                       ),
                     )
@@ -177,11 +194,9 @@ class _LockScreenState extends State<LockScreen> {
                   GestureDetector(
                     onTap: _onDelete,
                     child: Container(
-                      width: 75, height: 75,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Colors.grey.withOpacity(0.15),
-                      ),
+                      width: 75,
+                      height: 75,
+                      decoration: cardDecoration,
                       child: const Icon(Icons.backspace_outlined, size: 28),
                     ),
                   ),
@@ -196,4 +211,4 @@ class _LockScreenState extends State<LockScreen> {
   }
 }
 
-// this code was written by maksy
+// this code was written by WAVES

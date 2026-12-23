@@ -4,6 +4,7 @@ import 'package:wave/main.dart';
 import 'package:wave/pages/homepage/profile/settingapp/security/pin/lockscreen.dart';
 import 'package:wave/pages/homepage/profile/settingapp/security/pin/autolock_page.dart';
 import 'package:wave/storage/pin_service.dart';
+import 'package:wave/widgets/wave_dialog.dart';
 
 class PinSettingsPage extends StatefulWidget {
   const PinSettingsPage({super.key});
@@ -59,77 +60,29 @@ class _PinSettingsPageState extends State<PinSettingsPage> {
   }
 
   Future<void> _disablePin() async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showWaveConfirmDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(S.of(context).turnOffPasscodeTitle),
-        content: Text(S.of(context).turnOffPasscodeMessage),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(
-              S.of(context).ot,
-              style: TextStyle(
-                color: Theme.of(context).brightness == Brightness.dark
-                    ? Colors.white
-                    : Colors.black,
-                fontSize: 18,
-              ),
-            ),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(
-              S.of(context).turnOff,
-              style: TextStyle(color: Colors.red, fontSize: 18),
-            ),
-          ),
-        ],
-      ),
+      title: S.of(context).turnOffPasscodeTitle,
+      message: S.of(context).turnOffPasscodeMessage,
+      cancelLabel: S.of(context).ot,
+      confirmLabel: S.of(context).turnOff,
+      destructive: true,
     );
-    if (confirmed == true) {
+    if (confirmed) {
       await PinService.removePin();
       await _load();
     }
   }
 
   Future<void> _offerBiometrics() async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showWaveConfirmDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(S.of(context).enableBiometricsTitle),
-        content: Text(S.of(context).enableBiometricsMessage),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(
-              S.of(context).notNow,
-              style: TextStyle(
-                color: Theme.of(context).brightness ==
-                        Brightness.dark
-                    ? Colors.white
-                    : Colors.black,
-                fontSize: 18,
-              ),
-            ),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(
-              S.of(context).enable,
-              style: TextStyle(
-                color: Theme.of(context).brightness ==
-                        Brightness.dark
-                    ? Colors.white
-                    : Colors.black,
-                fontSize: 18,
-              ),
-            ),
-          ),
-        ],
-      ),
+      title: S.of(context).enableBiometricsTitle,
+      message: S.of(context).enableBiometricsMessage,
+      cancelLabel: S.of(context).notNow,
+      confirmLabel: S.of(context).enable,
     );
-    if (confirmed == true) {
+    if (confirmed) {
       await PinService.setBiometricsEnabled(true);
       if (mounted) setState(() => _biometricsEnabled = true);
     }
@@ -137,11 +90,14 @@ class _PinSettingsPageState extends State<PinSettingsPage> {
 
   Future<void> _toggleBiometrics(bool value) async {
     if (value) {
-      final ok = await PinService.authenticateWithBiometrics();
-      if (!ok) return;
+      await PinService.setBiometricsEnabled(true);
+      final enabled = await PinService.isBiometricsEnabled();
+      if (!enabled) return;
+      if (mounted) setState(() => _biometricsEnabled = true);
+      return;
     }
-    await PinService.setBiometricsEnabled(value);
-    setState(() => _biometricsEnabled = value);
+    await PinService.setBiometricsEnabled(false);
+    if (mounted) setState(() => _biometricsEnabled = false);
   }
 
   String _autoLockLabel(AutoLockDuration value) {
@@ -346,4 +302,4 @@ class _PinSettingsPageState extends State<PinSettingsPage> {
   }
 }
 
-// this code was written by maksy
+// this code was written by WAVES

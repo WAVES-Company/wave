@@ -1,0 +1,197 @@
+import 'dart:ui';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+class LiquidGlassItem {
+  final String offIcon;
+  final String onIcon;
+  final String label;
+
+  const LiquidGlassItem({
+    required this.offIcon,
+    required this.onIcon,
+    required this.label,
+  });
+}
+
+class LiquidGlassSelectionPill extends StatelessWidget {
+  const LiquidGlassSelectionPill({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(28),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(isDark ? 0.35 : 0.08),
+            blurRadius: 6,
+            offset: const Offset(0, 3),
+          ),
+        ],
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: isDark
+              ? [
+                  Colors.white.withOpacity(0.15),
+                  Colors.white.withOpacity(0.04),
+                ]
+              : [
+                  Colors.white.withOpacity(0.75),
+                  Colors.white.withOpacity(0.35),
+                ],
+        ),
+        border: Border.all(
+          color: Colors.white.withOpacity(isDark ? 0.22 : 0.55),
+          width: 1.0,
+        ),
+      ),
+    );
+  }
+}
+
+class LiquidGlassNavBar extends StatelessWidget {
+  final int selectedIndex;
+  final ValueChanged<int> onDestinationSelected;
+  final List<LiquidGlassItem> items;
+  final GlobalKey? panelKey;
+
+  /// 1 = обычные вкладки, 0 = вкладки полностью скрыты (для морфа в создание цели).
+  final double contentOpacity;
+
+  /// 0 = обычная высота, 1 = панель чуть вытянута вверх.
+  final double expandProgress;
+
+  /// Когда false — индикатор выбора не анимирует позицию (без рывка при возврате).
+  final bool animateSelection;
+
+  const LiquidGlassNavBar({
+    super.key,
+    required this.selectedIndex,
+    required this.onDestinationSelected,
+    required this.items,
+    this.panelKey,
+    this.contentOpacity = 1.0,
+    this.expandProgress = 0.0,
+    this.animateSelection = true,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final double itemWidth = (MediaQuery.of(context).size.width - 40) / items.length;
+    final Color textColor = isDark ? Colors.white : const Color(0xFF1C1C1E);
+    final double panelHeight = lerpDouble(68, 104, expandProgress)!;
+    final double safeContentOpacity = contentOpacity.clamp(0.0, 1.0);
+    // Кружок не должен «вспыхивать» отдельной анимацией при возврате панели.
+    final Duration selectionDuration =
+        animateSelection && safeContentOpacity >= 1.0
+            ? const Duration(milliseconds: 280)
+            : Duration.zero;
+
+    return Material(
+      type: MaterialType.transparency,
+      child: SafeArea(
+        bottom: true,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+          child: Container(
+            key: panelKey,
+            height: panelHeight,
+            decoration: BoxDecoration(
+              color: Theme.of(context).cardColor,
+              borderRadius: BorderRadius.circular(34),
+              boxShadow: [
+                BoxShadow(
+                  color: Theme.of(context).shadowColor,
+                  blurRadius: 10,
+                  offset: const Offset(0, 5),
+                ),
+              ],
+            ),
+            child: Stack(
+              children: [
+                // Вкладки всегда в нижней «обычной» зоне 68px,
+                // чтобы при растягивании панели текст не менял размер/позицию.
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: 68,
+                  child: Stack(
+                    children: [
+                      AnimatedPositioned(
+                        duration: selectionDuration,
+                        curve: Curves.easeOutCubic,
+                        left: selectedIndex * itemWidth + 5,
+                        top: 5,
+                        width: itemWidth - 10,
+                        height: 58,
+                        child: Opacity(
+                          opacity: safeContentOpacity,
+                          child: const LiquidGlassSelectionPill(),
+                        ),
+                      ),
+                      Opacity(
+                        opacity: safeContentOpacity,
+                        child: Row(
+                          children: List.generate(items.length, (index) {
+                            final item = items[index];
+                            final isSelected = selectedIndex == index;
+                            final double elementOpacity =
+                                isSelected ? 1.0 : (isDark ? 0.45 : 0.60);
+
+                            return Expanded(
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: safeContentOpacity < 0.95
+                                    ? null
+                                    : () {
+                                        HapticFeedback.lightImpact();
+                                        onDestinationSelected(index);
+                                      },
+                                child: Opacity(
+                                  opacity: elementOpacity,
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Image.asset(
+                                        isSelected ? item.onIcon : item.offIcon,
+                                        width: 24,
+                                        height: 24,
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        item.label,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                          height: 1.0,
+                                          color: textColor,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            );
+                          }),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

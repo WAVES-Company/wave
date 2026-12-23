@@ -43,12 +43,12 @@ class GoalModel {
 
   factory GoalModel.fromJson(Map<String, dynamic> json) {
     return GoalModel(
-      id: (json['id'] ?? '') as String,
-      name: (json['name'] ?? json['title'] ?? '') as String,
-      emoji: (json['emoji'] ?? '') as String,
-      date: (json['date'] ?? '') as String,
+      id: (json['id'] ?? '').toString(),
+      name: (json['name'] ?? json['title'] ?? '').toString(),
+      emoji: (json['emoji'] ?? '').toString(),
+      date: (json['date'] ?? '').toString(),
       progress: (json['progress'] as num?)?.toDouble() ?? 0.0,
-      pinned: json['pinned'] as bool? ?? false,
+      pinned: json['pinned'] == true || json['pinned'] == 'true',
     );
   }
 
@@ -71,4 +71,4 @@ class GoalModel {
   }
 }
 
-// this code was written by maksy
+// this code was written by WAVES

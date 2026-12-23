@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "wave-connect": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "git+https://github.com/WAVES-Company/wave.git#subdirectory=mcp",
+        "wave-connect-mcp"
+      ],
+      "env": {
+        "WAVE_API_KEY": "${env:WAVE_API_KEY}"
+      }
+    }
+  }
+}

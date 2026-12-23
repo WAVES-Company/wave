@@ -315,10 +315,10 @@ class S {
     return Intl.message('Passkeys', name: 'key', desc: '', args: []);
   }
 
-  /// `What is this? This is our proprietary ws1.0 encryption system, protecting your personal data from prying eyes.`
+  /// `What is this? This is our proprietary ws1.1 encryption system, protecting your personal data from prying eyes.`
   String get ws {
     return Intl.message(
-      'What is this? This is our proprietary ws1.0 encryption system, protecting your personal data from prying eyes.',
+      'What is this? This is our proprietary ws1.1 encryption system, protecting your personal data from prying eyes.',
       name: 'ws',
       desc: '',
       args: [],
@@ -1150,10 +1150,10 @@ class S {
     return Intl.message('Data protected', name: 'danzah', desc: '', args: []);
   }
 
-  /// `All your data is protected by ws1.0 end-to-end encryption.\n\nEncryption takes place locally on your device before transmission to the cloud. The wave server sees only a random string of characters.`
+  /// `All your data is protected by ws1.1 end-to-end encryption.\n\nEncryption takes place locally on your device before transmission to the cloud. The wave server sees only a random string of characters.`
   String get opiszah {
     return Intl.message(
-      'All your data is protected by ws1.0 end-to-end encryption.\n\nEncryption takes place locally on your device before transmission to the cloud. The wave server sees only a random string of characters.',
+      'All your data is protected by ws1.1 end-to-end encryption.\n\nEncryption takes place locally on your device before transmission to the cloud. The wave server sees only a random string of characters.',
       name: 'opiszah',
       desc: '',
       args: [],
@@ -1315,6 +1315,11 @@ class S {
     return Intl.message('Priority', name: 'importance', desc: '', args: []);
   }
 
+  /// `Goal`
+  String get goalLabel {
+    return Intl.message('Goal', name: 'goalLabel', desc: '', args: []);
+  }
+
   /// `High`
   String get high {
     return Intl.message('High', name: 'high', desc: '', args: []);
@@ -1419,6 +1424,1593 @@ class S {
       args: [],
     );
   }
+
+  /// `Hello!`
+  String get hello {
+    return Intl.message('Hello!', name: 'hello', desc: '', args: []);
+  }
+
+  /// `How can I help you?`
+  String get chem {
+    return Intl.message(
+      'How can I help you?',
+      name: 'chem',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Copied to clipboard`
+  String get skop {
+    return Intl.message(
+      'Copied to clipboard',
+      name: 'skop',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Chat history`
+  String get istorchat {
+    return Intl.message('Chat history', name: 'istorchat', desc: '', args: []);
+  }
+
+  /// `New chat`
+  String get newchat {
+    return Intl.message('New chat', name: 'newchat', desc: '', args: []);
+  }
+
+  /// `The story is empty`
+  String get istorp {
+    return Intl.message(
+      'The story is empty',
+      name: 'istorp',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `New Dialogue`
+  String get newdial {
+    return Intl.message('New Dialogue', name: 'newdial', desc: '', args: []);
+  }
+
+  /// `Clear everything`
+  String get ochistitvse {
+    return Intl.message(
+      'Clear everything',
+      name: 'ochistitvse',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `History`
+  String get history {
+    return Intl.message('History', name: 'history', desc: '', args: []);
+  }
+
+  /// `Copy`
+  String get copy {
+    return Intl.message('Copy', name: 'copy', desc: '', args: []);
+  }
+
+  /// `Enter query`
+  String get vvedzapros {
+    return Intl.message('Enter query', name: 'vvedzapros', desc: '', args: []);
+  }
+
+  /// `Statistics`
+  String get statistics {
+    return Intl.message('Statistics', name: 'statistics', desc: '', args: []);
+  }
+
+  /// `morning`
+  String get morn {
+    return Intl.message('morning', name: 'morn', desc: '', args: []);
+  }
+
+  /// `day`
+  String get day {
+    return Intl.message('day', name: 'day', desc: '', args: []);
+  }
+
+  /// `evening`
+  String get evn {
+    return Intl.message('evening', name: 'evn', desc: '', args: []);
+  }
+
+  /// `night`
+  String get night {
+    return Intl.message('night', name: 'night', desc: '', args: []);
+  }
+
+  /// `monday`
+  String get pn {
+    return Intl.message('monday', name: 'pn', desc: '', args: []);
+  }
+
+  /// `tuesday`
+  String get vt {
+    return Intl.message('tuesday', name: 'vt', desc: '', args: []);
+  }
+
+  /// `wednesday`
+  String get sr {
+    return Intl.message('wednesday', name: 'sr', desc: '', args: []);
+  }
+
+  /// `thursday`
+  String get cht {
+    return Intl.message('thursday', name: 'cht', desc: '', args: []);
+  }
+
+  /// `friday`
+  String get pt {
+    return Intl.message('friday', name: 'pt', desc: '', args: []);
+  }
+
+  /// `saturday`
+  String get sb {
+    return Intl.message('saturday', name: 'sb', desc: '', args: []);
+  }
+
+  /// `sunday`
+  String get vs {
+    return Intl.message('sunday', name: 'vs', desc: '', args: []);
+  }
+
+  /// `day\nstreak`
+  String get days {
+    return Intl.message('day\nstreak', name: 'days', desc: '', args: []);
+  }
+
+  /// `productivity`
+  String get produc {
+    return Intl.message('productivity', name: 'produc', desc: '', args: []);
+  }
+
+  /// `productive\nday`
+  String get producday {
+    return Intl.message(
+      'productive\nday',
+      name: 'producday',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `peaks\nof activity`
+  String get pkact {
+    return Intl.message(
+      'peaks\nof activity',
+      name: 'pkact',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `closed\ntasks`
+  String get zakzad {
+    return Intl.message('closed\ntasks', name: 'zakzad', desc: '', args: []);
+  }
+
+  /// `Per week`
+  String get znd {
+    return Intl.message('Per week', name: 'znd', desc: '', args: []);
+  }
+
+  /// `Per month`
+  String get zmc {
+    return Intl.message('Per month', name: 'zmc', desc: '', args: []);
+  }
+
+  /// `Per year`
+  String get zgd {
+    return Intl.message('Per year', name: 'zgd', desc: '', args: []);
+  }
+
+  /// `productive\nmonth`
+  String get producmonth {
+    return Intl.message(
+      'productive\nmonth',
+      name: 'producmonth',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `january`
+  String get jan1 {
+    return Intl.message('january', name: 'jan1', desc: '', args: []);
+  }
+
+  /// `february`
+  String get feb1 {
+    return Intl.message('february', name: 'feb1', desc: '', args: []);
+  }
+
+  /// `march`
+  String get mar1 {
+    return Intl.message('march', name: 'mar1', desc: '', args: []);
+  }
+
+  /// `april`
+  String get apr1 {
+    return Intl.message('april', name: 'apr1', desc: '', args: []);
+  }
+
+  /// `may`
+  String get may1 {
+    return Intl.message('may', name: 'may1', desc: '', args: []);
+  }
+
+  /// `june`
+  String get jun1 {
+    return Intl.message('june', name: 'jun1', desc: '', args: []);
+  }
+
+  /// `jule`
+  String get jul1 {
+    return Intl.message('jule', name: 'jul1', desc: '', args: []);
+  }
+
+  /// `august`
+  String get aug1 {
+    return Intl.message('august', name: 'aug1', desc: '', args: []);
+  }
+
+  /// `september`
+  String get sep1 {
+    return Intl.message('september', name: 'sep1', desc: '', args: []);
+  }
+
+  /// `october`
+  String get oct1 {
+    return Intl.message('october', name: 'oct1', desc: '', args: []);
+  }
+
+  /// `november`
+  String get nov1 {
+    return Intl.message('november', name: 'nov1', desc: '', args: []);
+  }
+
+  /// `december`
+  String get dec1 {
+    return Intl.message('december', name: 'dec1', desc: '', args: []);
+  }
+
+  /// `More possibilities`
+  String get w1 {
+    return Intl.message('More possibilities', name: 'w1', desc: '', args: []);
+  }
+
+  /// `No limits. Statistics. wave AI.\nAnd all this is included in the w+ subscription.`
+  String get w2 {
+    return Intl.message(
+      'No limits. Statistics. wave AI.\nAnd all this is included in the w+ subscription.',
+      name: 'w2',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Switch to w+`
+  String get w3 {
+    return Intl.message('Switch to w+', name: 'w3', desc: '', args: []);
+  }
+
+  /// `Subscription`
+  String get sub {
+    return Intl.message('Subscription', name: 'sub', desc: '', args: []);
+  }
+
+  /// `What's included in the subscription:`
+  String get chtvhd {
+    return Intl.message(
+      'What\'s included in the subscription:',
+      name: 'chtvhd',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// ` - Statistics with Strike Mode`
+  String get stsandudr {
+    return Intl.message(
+      ' - Statistics with Strike Mode',
+      name: 'stsandudr',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// ` - Unlimited tasks and goals`
+  String get bez {
+    return Intl.message(
+      ' - Unlimited tasks and goals',
+      name: 'bez',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Learn more about w+`
+  String get izuch {
+    return Intl.message(
+      'Learn more about w+',
+      name: 'izuch',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Select a plan:`
+  String get vbtar {
+    return Intl.message('Select a plan:', name: 'vbtar', desc: '', args: []);
+  }
+
+  /// `Auto-renewal`
+  String get avtprod {
+    return Intl.message('Auto-renewal', name: 'avtprod', desc: '', args: []);
+  }
+
+  /// `Pay`
+  String get oplt {
+    return Intl.message('Pay', name: 'oplt', desc: '', args: []);
+  }
+
+  /// `mon`
+  String get pn2 {
+    return Intl.message('mon', name: 'pn2', desc: '', args: []);
+  }
+
+  /// `tue`
+  String get vt2 {
+    return Intl.message('tue', name: 'vt2', desc: '', args: []);
+  }
+
+  /// `wed`
+  String get sr2 {
+    return Intl.message('wed', name: 'sr2', desc: '', args: []);
+  }
+
+  /// `thu`
+  String get cht2 {
+    return Intl.message('thu', name: 'cht2', desc: '', args: []);
+  }
+
+  /// `fri`
+  String get pt2 {
+    return Intl.message('fri', name: 'pt2', desc: '', args: []);
+  }
+
+  /// `sat`
+  String get sb2 {
+    return Intl.message('sat', name: 'sb2', desc: '', args: []);
+  }
+
+  /// `sun`
+  String get vs2 {
+    return Intl.message('sun', name: 'vs2', desc: '', args: []);
+  }
+
+  /// `activity overview`
+  String get obzorak {
+    return Intl.message(
+      'activity overview',
+      name: 'obzorak',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Payment method`
+  String get spsbpolt {
+    return Intl.message('Payment method', name: 'spsbpolt', desc: '', args: []);
+  }
+
+  /// `Active`
+  String get aktiv {
+    return Intl.message('Active', name: 'aktiv', desc: '', args: []);
+  }
+
+  /// `End date - `
+  String get okonchn {
+    return Intl.message('End date - ', name: 'okonchn', desc: '', args: []);
+  }
+
+  /// `wave reminder`
+  String get pushTitle {
+    return Intl.message('wave reminder', name: 'pushTitle', desc: '', args: []);
+  }
+
+  /// `You have a scheduled task`
+  String get pushBody {
+    return Intl.message(
+      'You have a scheduled task',
+      name: 'pushBody',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Devices`
+  String get devTitle {
+    return Intl.message('Devices', name: 'devTitle', desc: '', args: []);
+  }
+
+  /// `This device`
+  String get devThis {
+    return Intl.message('This device', name: 'devThis', desc: '', args: []);
+  }
+
+  /// `Terminate all other sessions`
+  String get devEndOthers {
+    return Intl.message(
+      'Terminate all other sessions',
+      name: 'devEndOthers',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Terminate all other sessions? You will need to sign in again on those devices.`
+  String get devEndOthersConfirm {
+    return Intl.message(
+      'Terminate all other sessions? You will need to sign in again on those devices.',
+      name: 'devEndOthersConfirm',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Active sessions`
+  String get devActive {
+    return Intl.message(
+      'Active sessions',
+      name: 'devActive',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No other active sessions`
+  String get devNoOthers {
+    return Intl.message(
+      'No other active sessions',
+      name: 'devNoOthers',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `online`
+  String get devOnline {
+    return Intl.message('online', name: 'devOnline', desc: '', args: []);
+  }
+
+  /// `Terminate session`
+  String get devEnd {
+    return Intl.message(
+      'Terminate session',
+      name: 'devEnd',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Terminate this session? You will need to sign in again on that device.`
+  String get devEndConfirm {
+    return Intl.message(
+      'Terminate this session? You will need to sign in again on that device.',
+      name: 'devEndConfirm',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Automatically terminate inactive sessions after`
+  String get devAutoEnd {
+    return Intl.message(
+      'Automatically terminate inactive sessions after',
+      name: 'devAutoEnd',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `1 week`
+  String get devWeek1 {
+    return Intl.message('1 week', name: 'devWeek1', desc: '', args: []);
+  }
+
+  /// `1 month`
+  String get devMonth1 {
+    return Intl.message('1 month', name: 'devMonth1', desc: '', args: []);
+  }
+
+  /// `3 months`
+  String get devMonth3 {
+    return Intl.message('3 months', name: 'devMonth3', desc: '', args: []);
+  }
+
+  /// `6 months`
+  String get devMonth6 {
+    return Intl.message('6 months', name: 'devMonth6', desc: '', args: []);
+  }
+
+  /// `Country`
+  String get devCountry {
+    return Intl.message('Country', name: 'devCountry', desc: '', args: []);
+  }
+
+  /// `First sign-in`
+  String get devCreated {
+    return Intl.message(
+      'First sign-in',
+      name: 'devCreated',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Last activity`
+  String get devLastSeen {
+    return Intl.message(
+      'Last activity',
+      name: 'devLastSeen',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `On`
+  String get devNotifOn {
+    return Intl.message('On', name: 'devNotifOn', desc: '', args: []);
+  }
+
+  /// `Off`
+  String get devNotifOff {
+    return Intl.message('Off', name: 'devNotifOff', desc: '', args: []);
+  }
+
+  /// `Couldn't load sessions`
+  String get devUnavailable {
+    return Intl.message(
+      'Couldn\'t load sessions',
+      name: 'devUnavailable',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Unknown`
+  String get devUnknown {
+    return Intl.message('Unknown', name: 'devUnknown', desc: '', args: []);
+  }
+
+  /// `New sign-in: {name}, {country}. Was it you?`
+  String bnNewLogin(Object name, Object country) {
+    return Intl.message(
+      'New sign-in: $name, $country. Was it you?',
+      name: 'bnNewLogin',
+      desc: '',
+      args: [name, country],
+    );
+  }
+
+  /// `New sign-in: {name}. Was it you?`
+  String bnNewLoginNoCountry(Object name) {
+    return Intl.message(
+      'New sign-in: $name. Was it you?',
+      name: 'bnNewLoginNoCountry',
+      desc: '',
+      args: [name],
+    );
+  }
+
+  /// `No, terminate session`
+  String get bnNo {
+    return Intl.message(
+      'No, terminate session',
+      name: 'bnNo',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{days, plural, one{Your Plus subscription ends in {days} day} other{Your Plus subscription ends in {days} days}}`
+  String bnSubSoon(num days) {
+    return Intl.plural(
+      days,
+      one: 'Your Plus subscription ends in $days day',
+      other: 'Your Plus subscription ends in $days days',
+      name: 'bnSubSoon',
+      desc: '',
+      args: [days],
+    );
+  }
+
+  /// `Your Plus subscription ends today`
+  String get bnSubToday {
+    return Intl.message(
+      'Your Plus subscription ends today',
+      name: 'bnSubToday',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Your Plus subscription has ended`
+  String get bnSubEnded {
+    return Intl.message(
+      'Your Plus subscription has ended',
+      name: 'bnSubEnded',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Renew`
+  String get bnRenew {
+    return Intl.message('Renew', name: 'bnRenew', desc: '', args: []);
+  }
+
+  /// `Go`
+  String get bnOpen {
+    return Intl.message('Go', name: 'bnOpen', desc: '', args: []);
+  }
+
+  /// `you can skip`
+  String get canSkip {
+    return Intl.message('you can skip', name: 'canSkip', desc: '', args: []);
+  }
+
+  /// `by which you want to save`
+  String get moneyDateSub {
+    return Intl.message(
+      'by which you want to save',
+      name: 'moneyDateSub',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Savings ready`
+  String get moneyReady {
+    return Intl.message(
+      'Savings ready',
+      name: 'moneyReady',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `swipe to add`
+  String get swipeToAdd {
+    return Intl.message('swipe to add', name: 'swipeToAdd', desc: '', args: []);
+  }
+
+  /// `by which you want to achieve it`
+  String get goalDateSub {
+    return Intl.message(
+      'by which you want to achieve it',
+      name: 'goalDateSub',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Goal ready`
+  String get goalReady {
+    return Intl.message('Goal ready', name: 'goalReady', desc: '', args: []);
+  }
+
+  /// `Couldn't save the goal. Please try again.`
+  String get saveGoalFail {
+    return Intl.message(
+      'Couldn\'t save the goal. Please try again.',
+      name: 'saveGoalFail',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Couldn't find the goal card on the home screen.`
+  String get goalCardNotFound {
+    return Intl.message(
+      'Couldn\'t find the goal card on the home screen.',
+      name: 'goalCardNotFound',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Add goal`
+  String get addGoal {
+    return Intl.message('Add goal', name: 'addGoal', desc: '', args: []);
+  }
+
+  /// `Select date`
+  String get selectDate {
+    return Intl.message('Select date', name: 'selectDate', desc: '', args: []);
+  }
+
+  /// `Done`
+  String get done {
+    return Intl.message('Done', name: 'done', desc: '', args: []);
+  }
+
+  /// `Telegram Stars`
+  String get tgStars {
+    return Intl.message('Telegram Stars', name: 'tgStars', desc: '', args: []);
+  }
+
+  /// `Reading…`
+  String get aiReading {
+    return Intl.message('Reading…', name: 'aiReading', desc: '', args: []);
+  }
+
+  /// `Thinking…`
+  String get aiThinking {
+    return Intl.message('Thinking…', name: 'aiThinking', desc: '', args: []);
+  }
+
+  /// `Tip`
+  String get tipLabel {
+    return Intl.message('Tip', name: 'tipLabel', desc: '', args: []);
+  }
+
+  /// `Tip {current} of {total}`
+  String tipOf(Object current, Object total) {
+    return Intl.message(
+      'Tip $current of $total',
+      name: 'tipOf',
+      desc: '',
+      args: [current, total],
+    );
+  }
+
+  /// `Explore`
+  String get exploreTip {
+    return Intl.message('Explore', name: 'exploreTip', desc: '', args: []);
+  }
+
+  /// `API permissions`
+  String get apiPerms {
+    return Intl.message(
+      'API permissions',
+      name: 'apiPerms',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Choose what your Ai assistant can do with your WAVE account.`
+  String get apiPermsDesc {
+    return Intl.message(
+      'Choose what your Ai assistant can do with your WAVE account.',
+      name: 'apiPermsDesc',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Read`
+  String get permRead {
+    return Intl.message('Read', name: 'permRead', desc: '', args: []);
+  }
+
+  /// `Write`
+  String get permWrite {
+    return Intl.message('Write', name: 'permWrite', desc: '', args: []);
+  }
+
+  /// `Read goals`
+  String get permReadGoals {
+    return Intl.message(
+      'Read goals',
+      name: 'permReadGoals',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `View regular and money goals`
+  String get permReadGoalsDesc {
+    return Intl.message(
+      'View regular and money goals',
+      name: 'permReadGoalsDesc',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Read tasks`
+  String get permReadTasks {
+    return Intl.message(
+      'Read tasks',
+      name: 'permReadTasks',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `View your tasks and planner`
+  String get permReadTasksDesc {
+    return Intl.message(
+      'View your tasks and planner',
+      name: 'permReadTasksDesc',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Read statistics`
+  String get permReadStats {
+    return Intl.message(
+      'Read statistics',
+      name: 'permReadStats',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `View your progress`
+  String get permReadStatsDesc {
+    return Intl.message(
+      'View your progress',
+      name: 'permReadStatsDesc',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Manage goals`
+  String get permWriteGoals {
+    return Intl.message(
+      'Manage goals',
+      name: 'permWriteGoals',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Create, edit, delete and pin goals`
+  String get permWriteGoalsDesc {
+    return Intl.message(
+      'Create, edit, delete and pin goals',
+      name: 'permWriteGoalsDesc',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Manage tasks`
+  String get permWriteTasks {
+    return Intl.message(
+      'Manage tasks',
+      name: 'permWriteTasks',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Create, edit, delete and complete tasks`
+  String get permWriteTasksDesc {
+    return Intl.message(
+      'Create, edit, delete and complete tasks',
+      name: 'permWriteTasksDesc',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `API key ready`
+  String get apiKeyReady {
+    return Intl.message(
+      'API key ready',
+      name: 'apiKeyReady',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Saved securely on this device and copied to your clipboard.`
+  String get apiKeyReadyDesc {
+    return Intl.message(
+      'Saved securely on this device and copied to your clipboard.',
+      name: 'apiKeyReadyDesc',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Failed to generate API Key`
+  String get apiKeyFail {
+    return Intl.message(
+      'Failed to generate API Key',
+      name: 'apiKeyFail',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `wave API`
+  String get waveApi {
+    return Intl.message('wave API', name: 'waveApi', desc: '', args: []);
+  }
+
+  /// `Connect external Ai to wave`
+  String get waveApiSubtitle {
+    return Intl.message(
+      'Connect external Ai to wave',
+      name: 'waveApiSubtitle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Off`
+  String get apiStatusOff {
+    return Intl.message('Off', name: 'apiStatusOff', desc: '', args: []);
+  }
+
+  /// `Active`
+  String get apiStatusActive {
+    return Intl.message('Active', name: 'apiStatusActive', desc: '', args: []);
+  }
+
+  /// `Personal API key`
+  String get personalApiKey {
+    return Intl.message(
+      'Personal API key',
+      name: 'personalApiKey',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No API key yet`
+  String get noApiKeyYet {
+    return Intl.message(
+      'No API key yet',
+      name: 'noApiKeyYet',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Generate API key`
+  String get generateApiKey {
+    return Intl.message(
+      'Generate API key',
+      name: 'generateApiKey',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Regenerate API key`
+  String get regenerateApiKey {
+    return Intl.message(
+      'Regenerate API key',
+      name: 'regenerateApiKey',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Share with Ai`
+  String get shareWithAi {
+    return Intl.message(
+      'Share with Ai',
+      name: 'shareWithAi',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Copy MCP config`
+  String get copyMcpConfig {
+    return Intl.message(
+      'Copy MCP config',
+      name: 'copyMcpConfig',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Claude Desktop, Cursor, VS Code…`
+  String get copyMcpHint {
+    return Intl.message(
+      'Claude Desktop, Cursor, VS Code…',
+      name: 'copyMcpHint',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Copy CLI setup`
+  String get copyCliSetup {
+    return Intl.message(
+      'Copy CLI setup',
+      name: 'copyCliSetup',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Claude Code, Codex`
+  String get copyCliHint {
+    return Intl.message(
+      'Claude Code, Codex',
+      name: 'copyCliHint',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Copy ChatGPT Actions setup`
+  String get copyChatgptSetup {
+    return Intl.message(
+      'Copy ChatGPT Actions setup',
+      name: 'copyChatgptSetup',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Custom GPT in browser`
+  String get copyChatgptHint {
+    return Intl.message(
+      'Custom GPT in browser',
+      name: 'copyChatgptHint',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Copy Ai setup`
+  String get copyAiSetup {
+    return Intl.message(
+      'Copy Ai setup',
+      name: 'copyAiSetup',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Paste into an Ai chat`
+  String get copyAiHint {
+    return Intl.message(
+      'Paste into an Ai chat',
+      name: 'copyAiHint',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Keep your API key private. Anyone with access to it may access your wave account.`
+  String get apiKeyPrivacy {
+    return Intl.message(
+      'Keep your API key private. Anyone with access to it may access your wave account.',
+      name: 'apiKeyPrivacy',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `This API is intended for third-party Ai clients and external services that can connect to wave.`
+  String get apiFooter {
+    return Intl.message(
+      'This API is intended for third-party Ai clients and external services that can connect to wave.',
+      name: 'apiFooter',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `WAVE AI setup copied`
+  String get aiSetupCopied {
+    return Intl.message(
+      'WAVE AI setup copied',
+      name: 'aiSetupCopied',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `ChatGPT Actions setup copied`
+  String get chatgptSetupCopied {
+    return Intl.message(
+      'ChatGPT Actions setup copied',
+      name: 'chatgptSetupCopied',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `CLI setup copied`
+  String get cliSetupCopied {
+    return Intl.message(
+      'CLI setup copied',
+      name: 'cliSetupCopied',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `WAVE MCP config copied`
+  String get mcpConfigCopied {
+    return Intl.message(
+      'WAVE MCP config copied',
+      name: 'mcpConfigCopied',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Goal done`
+  String get tipGoalDone {
+    return Intl.message('Goal done', name: 'tipGoalDone', desc: '', args: []);
+  }
+
+  /// `Great work. Lock the habit in: start a similar goal at the same pace.`
+  String get tipGoalDoneBody {
+    return Intl.message(
+      'Great work. Lock the habit in: start a similar goal at the same pace.',
+      name: 'tipGoalDoneBody',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Almost there`
+  String get tipAlmostThere {
+    return Intl.message(
+      'Almost there',
+      name: 'tipAlmostThere',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{pct}% left. Finish 1–2 tasks today to close it out.`
+  String tipAlmostThereBody(Object pct) {
+    return Intl.message(
+      '$pct% left. Finish 1–2 tasks today to close it out.',
+      name: 'tipAlmostThereBody',
+      desc: '',
+      args: [pct],
+    );
+  }
+
+  /// `Break it down`
+  String get tipBreakDown {
+    return Intl.message(
+      'Break it down',
+      name: 'tipBreakDown',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Add 3 small tasks for this week — the goal becomes tangible.`
+  String get tipBreakDownBody {
+    return Intl.message(
+      'Add 3 small tasks for this week — the goal becomes tangible.',
+      name: 'tipBreakDownBody',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Need a next step`
+  String get tipNeedNextStep {
+    return Intl.message(
+      'Need a next step',
+      name: 'tipNeedNextStep',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Tasks are done but progress is {pct}%. Add a new step to keep momentum.`
+  String tipNeedNextStepBody(Object pct) {
+    return Intl.message(
+      'Tasks are done but progress is $pct%. Add a new step to keep momentum.',
+      name: 'tipNeedNextStepBody',
+      desc: '',
+      args: [pct],
+    );
+  }
+
+  /// `Deadline passed`
+  String get tipDeadlinePassed {
+    return Intl.message(
+      'Deadline passed',
+      name: 'tipDeadlinePassed',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Update the date or speed up. A short realistic deadline beats an endless one.`
+  String get tipDeadlinePassedBody {
+    return Intl.message(
+      'Update the date or speed up. A short realistic deadline beats an endless one.',
+      name: 'tipDeadlinePassedBody',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Deadline soon`
+  String get tipDeadlineSoon {
+    return Intl.message(
+      'Deadline soon',
+      name: 'tipDeadlineSoon',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{days} days left, progress {pct}%. Pick one key task for today.`
+  String tipDeadlineSoonBody(Object days, Object pct) {
+    return Intl.message(
+      '$days days left, progress $pct%. Pick one key task for today.',
+      name: 'tipDeadlineSoonBody',
+      desc: '',
+      args: [days, pct],
+    );
+  }
+
+  /// `Behind pace`
+  String get tipBehindPace {
+    return Intl.message(
+      'Behind pace',
+      name: 'tipBehindPace',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{days} days left. Small daily steps catch up faster than big bursts.`
+  String tipBehindPaceBody(Object days) {
+    return Intl.message(
+      '$days days left. Small daily steps catch up faster than big bursts.',
+      name: 'tipBehindPaceBody',
+      desc: '',
+      args: [days],
+    );
+  }
+
+  /// `Keep the rhythm`
+  String get tipKeepRhythm {
+    return Intl.message(
+      'Keep the rhythm',
+      name: 'tipKeepRhythm',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Progress {pct}%. One small step today beats a perfect plan.`
+  String tipKeepRhythmBody(Object pct) {
+    return Intl.message(
+      'Progress $pct%. One small step today beats a perfect plan.',
+      name: 'tipKeepRhythmBody',
+      desc: '',
+      args: [pct],
+    );
+  }
+
+  /// `Target reached`
+  String get tipTargetReached {
+    return Intl.message(
+      'Target reached',
+      name: 'tipTargetReached',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `You hit the target. Celebrate it, then set the next money milestone.`
+  String get tipTargetReachedBody {
+    return Intl.message(
+      'You hit the target. Celebrate it, then set the next money milestone.',
+      name: 'tipTargetReachedBody',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `At your pace`
+  String get tipAtYourPace {
+    return Intl.message(
+      'At your pace',
+      name: 'tipAtYourPace',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Avg deposit ≈ {avg}. About {count} more like that.`
+  String tipAtYourPaceBody(Object avg, Object count) {
+    return Intl.message(
+      'Avg deposit ≈ $avg. About $count more like that.',
+      name: 'tipAtYourPaceBody',
+      desc: '',
+      args: [avg, count],
+    );
+  }
+
+  /// `First deposit`
+  String get tipFirstDeposit {
+    return Intl.message(
+      'First deposit',
+      name: 'tipFirstDeposit',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Start with a small amount today — the habit matters more than size.`
+  String get tipFirstDepositBody {
+    return Intl.message(
+      'Start with a small amount today — the habit matters more than size.',
+      name: 'tipFirstDepositBody',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{left} left. Update the date or raise regular deposits.`
+  String tipDeadlinePassedMoneyBody(Object left) {
+    return Intl.message(
+      '$left left. Update the date or raise regular deposits.',
+      name: 'tipDeadlinePassedMoneyBody',
+      desc: '',
+      args: [left],
+    );
+  }
+
+  /// `Due today`
+  String get tipDueToday {
+    return Intl.message('Due today', name: 'tipDueToday', desc: '', args: []);
+  }
+
+  /// `{left} to go. Any deposit today still moves the needle.`
+  String tipDueTodayBody(Object left) {
+    return Intl.message(
+      '$left to go. Any deposit today still moves the needle.',
+      name: 'tipDueTodayBody',
+      desc: '',
+      args: [left],
+    );
+  }
+
+  /// `Plan to date`
+  String get tipPlanToDate {
+    return Intl.message(
+      'Plan to date',
+      name: 'tipPlanToDate',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{days} days left. ≈ {perDay}/day (progress {pct}%).`
+  String tipPlanToDateBody(Object days, Object perDay, Object pct) {
+    return Intl.message(
+      '$days days left. ≈ $perDay/day (progress $pct%).',
+      name: 'tipPlanToDateBody',
+      desc: '',
+      args: [days, perDay, pct],
+    );
+  }
+
+  /// `Steady deposits`
+  String get tipSteadyDeposits {
+    return Intl.message(
+      'Steady deposits',
+      name: 'tipSteadyDeposits',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Progress {pct}%. Consistency beats rare big deposits.`
+  String tipSteadyDepositsBody(Object pct) {
+    return Intl.message(
+      'Progress $pct%. Consistency beats rare big deposits.',
+      name: 'tipSteadyDepositsBody',
+      desc: '',
+      args: [pct],
+    );
+  }
+
+  /// `Quiet so far`
+  String get tipQuietSoFar {
+    return Intl.message(
+      'Quiet so far',
+      name: 'tipQuietSoFar',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No tasks in this period yet. Add 2–3 in the planner to wake stats up.`
+  String get tipQuietSoFarBody {
+    return Intl.message(
+      'No tasks in this period yet. Add 2–3 in the planner to wake stats up.',
+      name: 'tipQuietSoFarBody',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Strong period`
+  String get tipStrongPeriod {
+    return Intl.message(
+      'Strong period',
+      name: 'tipStrongPeriod',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Productivity {pct}%. Peak: {peak}, best day: {day}. Keep this rhythm.`
+  String tipStrongPeriodBody(Object pct, Object peak, Object day) {
+    return Intl.message(
+      'Productivity $pct%. Peak: $peak, best day: $day. Keep this rhythm.',
+      name: 'tipStrongPeriodBody',
+      desc: '',
+      args: [pct, peak, day],
+    );
+  }
+
+  /// `Too much open`
+  String get tipTooMuchOpen {
+    return Intl.message(
+      'Too much open',
+      name: 'tipTooMuchOpen',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Closed {done} of {total}. Cut the list or reschedule extras — fewer tasks, higher finish rate.`
+  String tipTooMuchOpenBody(Object done, Object total) {
+    return Intl.message(
+      'Closed $done of $total. Cut the list or reschedule extras — fewer tasks, higher finish rate.',
+      name: 'tipTooMuchOpenBody',
+      desc: '',
+      args: [done, total],
+    );
+  }
+
+  /// `Streak mode`
+  String get tipStreakMode {
+    return Intl.message(
+      'Streak mode',
+      name: 'tipStreakMode',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `{days}-day streak. Don’t break it: one small task today is enough.`
+  String tipStreakModeBody(Object days) {
+    return Intl.message(
+      '$days-day streak. Don’t break it: one small task today is enough.',
+      name: 'tipStreakModeBody',
+      desc: '',
+      args: [days],
+    );
+  }
+
+  /// `Period tip`
+  String get tipPeriodTip {
+    return Intl.message('Period tip', name: 'tipPeriodTip', desc: '', args: []);
+  }
+
+  /// `Productivity {pct}%. You’re usually stronger in “{peak}” — schedule important work then.`
+  String tipPeriodTipBody(Object pct, Object peak) {
+    return Intl.message(
+      'Productivity $pct%. You’re usually stronger in “$peak” — schedule important work then.',
+      name: 'tipPeriodTipBody',
+      desc: '',
+      args: [pct, peak],
+    );
+  }
+
+  /// `Unfinished tasks`
+  String get unfinishedTasks {
+    return Intl.message(
+      'Unfinished tasks',
+      name: 'unfinishedTasks',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `No unfinished tasks`
+  String get noUnfinishedTasks {
+    return Intl.message(
+      'No unfinished tasks',
+      name: 'noUnfinishedTasks',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Select payment method`
+  String get selectPaymentMethod {
+    return Intl.message(
+      'Select payment method',
+      name: 'selectPaymentMethod',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `OK`
+  String get ok {
+    return Intl.message('OK', name: 'ok', desc: '', args: []);
+  }
+
+  /// `1 year`
+  String get planYear {
+    return Intl.message('1 year', name: 'planYear', desc: '', args: []);
+  }
+
+  /// `{count} month`
+  String planMonths(Object count) {
+    return Intl.message(
+      '$count month',
+      name: 'planMonths',
+      desc: '',
+      args: [count],
+    );
+  }
+
+  /// `{price} ⭐️/mo`
+  String pricePerMo(Object price) {
+    return Intl.message(
+      '$price ⭐️/mo',
+      name: 'pricePerMo',
+      desc: '',
+      args: [price],
+    );
+  }
+
+  /// `{count} Stars`
+  String starsTotal(Object count) {
+    return Intl.message(
+      '$count Stars',
+      name: 'starsTotal',
+      desc: '',
+      args: [count],
+    );
+  }
+
+  /// `wave Ai`
+  String get waveAi {
+    return Intl.message('wave Ai', name: 'waveAi', desc: '', args: []);
+  }
+
+  /// `Help me with this tip: {tip}`
+  String askAboutTip(Object tip) {
+    return Intl.message(
+      'Help me with this tip: $tip',
+      name: 'askAboutTip',
+      desc: '',
+      args: [tip],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<S> {
@@ -1427,7 +3019,27 @@ class AppLocalizationDelegate extends LocalizationsDelegate<S> {
   List<Locale> get supportedLocales {
     return const <Locale>[
       Locale.fromSubtags(languageCode: 'en'),
+      Locale.fromSubtags(languageCode: 'ar'),
+      Locale.fromSubtags(languageCode: 'be'),
+      Locale.fromSubtags(languageCode: 'de'),
+      Locale.fromSubtags(languageCode: 'es'),
+      Locale.fromSubtags(languageCode: 'fr'),
+      Locale.fromSubtags(languageCode: 'hi'),
+      Locale.fromSubtags(languageCode: 'id'),
+      Locale.fromSubtags(languageCode: 'it'),
+      Locale.fromSubtags(languageCode: 'ja'),
+      Locale.fromSubtags(languageCode: 'kk'),
+      Locale.fromSubtags(languageCode: 'ko'),
+      Locale.fromSubtags(languageCode: 'nl'),
+      Locale.fromSubtags(languageCode: 'pl'),
+      Locale.fromSubtags(languageCode: 'pt'),
       Locale.fromSubtags(languageCode: 'ru'),
+      Locale.fromSubtags(languageCode: 'sv'),
+      Locale.fromSubtags(languageCode: 'th'),
+      Locale.fromSubtags(languageCode: 'tr'),
+      Locale.fromSubtags(languageCode: 'uk'),
+      Locale.fromSubtags(languageCode: 'vi'),
+      Locale.fromSubtags(languageCode: 'zh'),
     ];
   }
 

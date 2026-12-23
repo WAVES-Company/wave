@@ -5,14 +5,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_inset_shadow/flutter_inset_shadow.dart' as inset;
 import 'package:wave/generated/l10n.dart';
-import 'package:wave/pages/authpage.dart';
+import 'package:wave/pages/homepage.dart';
+import 'package:wave/pages/homepage/goals/regulargoal/regulargoalPage.dart' show TaskNotificationService;
 import 'package:wave/services/data_sync_service.dart';
+import 'package:wave/services/device_service.dart';
 import 'package:wave/storage/secure.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:image_cropper/image_cropper.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:encrypt/encrypt.dart' as enc;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:wave/services/wave_connect_service.dart';
+import 'package:wave/widgets/wave_dialog.dart';
+import 'package:wave/storage/local_user_wipe.dart';
+import 'package:wave/main.dart' show isLockedNotifier, pinEnabledNotifier;
 
 class ProfilePage extends StatefulWidget {
   const ProfilePage({super.key});
@@ -109,6 +115,15 @@ class _ProfilePageState extends State<ProfilePage> {
       }
       return;
     }
+    if (Supabase.instance.client.auth.currentUser == null) {
+      if (mounted) {
+        setState(() {
+          emailController.text = ml;
+          isEditingEmail = false;
+        });
+      }
+      return;
+    }
 
     final isTaken = await DataSyncService.isUsernameTaken(trimmed);
     if (isTaken) {
@@ -119,11 +134,6 @@ class _ProfilePageState extends State<ProfilePage> {
               S.of(context).zan,
             ),
             backgroundColor: Colors.black,
-            behavior: SnackBarBehavior.fixed,
-            elevation: 0,
-            shape: const RoundedRectangleBorder(
-              borderRadius: BorderRadius.zero,
-            ),
             duration: const Duration(seconds: 3),
           ),
         );
@@ -150,7 +160,6 @@ class _ProfilePageState extends State<ProfilePage> {
     }
   }
 
-  /// Web/PWA: тот же формат, что DataSyncService.uploadAvatar, без правок sync-файла.
   Future<void> _uploadAvatarBytesForWeb(Uint8List fileBytes) async {
     try {
       final user = Supabase.instance.client.auth.currentUser;
@@ -169,11 +178,16 @@ class _ProfilePageState extends State<ProfilePage> {
       combinedBytes.add(iv.bytes);
       combinedBytes.add(encryptedBytes);
 
-      await Supabase.instance.client.storage.from('avatars').uploadBinary(
-        user.id,
-        combinedBytes.toBytes(),
-        fileOptions: const FileOptions(upsert: true),
-      );
+      final storage = Supabase.instance.client.storage.from('avatars');
+      final data = combinedBytes.toBytes();
+      const opts = FileOptions(upsert: true, cacheControl: '0');
+      try {
+        await storage.uploadBinary(user.id, data, fileOptions: opts);
+      } catch (e) {
+        debugPrint('Web avatar upsert failed, retry via remove: $e');
+        await storage.remove([user.id]);
+        await storage.uploadBinary(user.id, data, fileOptions: opts);
+      }
     } catch (e) {
       debugPrint('Web avatar upload error: $e');
     }
@@ -196,12 +210,9 @@ class _ProfilePageState extends State<ProfilePage> {
         return;
       }
 
-      // iOS Safari / PWA: image_cropper часто ломает выбор (нет Web/IOS UI) —
-      // берём фото как есть. На Android/iOS-native — квадратный кроп.
       if (kIsWeb) {
         final bytes = await pickedFile.readAsBytes();
         await SecureStorageService.saveAvatarBytes(bytes);
-        // uploadAvatarBytes нет в sync — грузим байты тут, sync не трогаем
         await _uploadAvatarBytesForWeb(bytes);
         if (!mounted) return;
         setState(() {
@@ -465,6 +476,7 @@ class _ProfilePageState extends State<ProfilePage> {
                       ],
                     ),
                   ),
+                  if (Supabase.instance.client.auth.currentUser != null)
                   Container(
                     constraints: const BoxConstraints(
                       minHeight: 100,
@@ -561,6 +573,7 @@ class _ProfilePageState extends State<ProfilePage> {
                       ],
                     ),
                   ),
+                  if (Supabase.instance.client.auth.currentUser != null) ...[
                   InkWell(
                     borderRadius: BorderRadius.circular(34),
                     onTap: () => _showConfirmDialog(
@@ -568,23 +581,33 @@ class _ProfilePageState extends State<ProfilePage> {
                       content: S.of(context).potverviti,
                       onConfirm: () async {
                         try {
+                          await TaskNotificationService.cancelAllReminders();
+                        } catch (e) {
+                          debugPrint("Error cancelling reminders: $e");
+                        }
+                        await WaveConnectService.instance.stop();
+                        await DeviceService.forget();
+                        await DataSyncService.stopRealtimeUpdates();
+                        try {
                           await Supabase.instance.client.auth.signOut();
                         } catch (e) {
                           debugPrint("Error logging out of Supabase: $e");
                         }
-                        await SecureStorageService.clear();
-                        await SecureStorageService.deleteLocalAvatar();
-                        
+                        await LocalUserWipe.wipe(clearDevicePrefs: false);
+                        pinEnabledNotifier.value = false;
+                        isLockedNotifier.value = false;
+
                         if (mounted) {
                           setState(() {
                             usernameController.clear();
                             emailController.clear();
                             profileImage = null;
+                            avatarBytes = null;
                             usrnm = "";
                             ml = "";
                           });
                           Navigator.of(context).pushAndRemoveUntil(
-                            MaterialPageRoute(builder: (context) => const AuthPage()),
+                            MaterialPageRoute(builder: (context) => const Homepage()),
                             (route) => false,
                           );
                         }
@@ -642,7 +665,15 @@ class _ProfilePageState extends State<ProfilePage> {
 
                             await Future.delayed(const Duration(milliseconds: 500));
 
+                            try {
+                              await TaskNotificationService.cancelAllReminders();
+                            } catch (e) {
+                              debugPrint("Error cancelling reminders: $e");
+                            }
                             print('Call delete_user_account');
+                            await WaveConnectService.instance.stop();
+                            await DataSyncService.stopRealtimeUpdates();
+                            await DeviceService.clearLocal();
                             await supabase.rpc('delete_user_account');
                             await supabase.auth.signOut();
                           }
@@ -650,19 +681,21 @@ class _ProfilePageState extends State<ProfilePage> {
                           debugPrint("Error deleting account on the server: $e");
                         }
 
-                        await SecureStorageService.clear();
-                        await SecureStorageService.deleteLocalAvatar();
-                        
+                        await LocalUserWipe.wipe(clearDevicePrefs: false);
+                        pinEnabledNotifier.value = false;
+                        isLockedNotifier.value = false;
+
                         if (mounted) {
                           setState(() { 
                             usernameController.clear();
                             emailController.clear();
                             profileImage = null;
+                            avatarBytes = null;
                             usrnm = "";
                             ml = "";
                           });
                           Navigator.of(context).pushAndRemoveUntil(
-                            MaterialPageRoute(builder: (context) => const AuthPage()),
+                            MaterialPageRoute(builder: (context) => const Homepage()),
                             (route) => false,
                           );
                         }
@@ -694,6 +727,7 @@ class _ProfilePageState extends State<ProfilePage> {
                       ),
                     ),
                   ),
+                  ],
                 ],
               ),
             ),
@@ -703,44 +737,21 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  void _showConfirmDialog({
+  Future<void> _showConfirmDialog({
     required String title,
     required String content,
     required VoidCallback onConfirm,
-  }) {
-    showDialog(
+  }) async {
+    final ok = await showWaveConfirmDialog(
       context: context,
-      builder: (BuildContext context) {
-        return AlertDialog(
-          title: Text(title),
-          content: Text(content),
-          actionsAlignment: MainAxisAlignment.center,
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: Text(
-                S.of(context).ot,
-                style: TextStyle(
-                  color: Theme.of(context).brightness ==
-                        Brightness.dark
-                    ? Colors.white
-                    : Colors.black,
-                  fontSize: 18,
-                )
-              ),
-            ),
-            TextButton(
-              onPressed: () {
-                Navigator.of(context).pop();
-                onConfirm();
-              },
-              child: Text(S.of(context).yes, style: TextStyle(color: Colors.red, fontSize: 18)),
-            ),
-          ],
-        );
-      },
+      title: title,
+      message: content,
+      cancelLabel: S.of(context).ot,
+      confirmLabel: S.of(context).yes,
+      destructive: true,
     );
+    if (ok) onConfirm();
   }
 }
 
-// this code was written by maksy
+// this code was written by WAVES

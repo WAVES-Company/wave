@@ -199,4 +199,4 @@ class FontSizePage extends StatefulWidget {
   }
 }
 
-// this code was written by maksy
+// this code was written by WAVES

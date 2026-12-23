@@ -1,10 +1,14 @@
-import 'package:flutter/cupertino.dart';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:wave/generated/l10n.dart';
 import 'package:wave/storage/model/money_goal_model.dart';
 import 'package:wave/storage/model/money_history_goal_model.dart';
 import 'package:flutter_inset_shadow/flutter_inset_shadow.dart' as inset;
+import 'package:wave/storage/local_data_bus.dart';
 import 'package:wave/storage/secure_money_goals.dart';
+import 'package:wave/storage/secure_year_wrap.dart';
+import 'package:wave/widgets/ai_entry_host.dart';
+import 'package:wave/widgets/wave_dialog.dart';
 
 class MoneyGoalPage extends StatefulWidget {
   final MoneyGoalModel goal;
@@ -18,6 +22,7 @@ class MoneyGoalPage extends StatefulWidget {
 class _MoneyGoalPageState extends State<MoneyGoalPage> {
   late MoneyGoalModel goal;
   List<MoneyHistoryEntry> history = [];
+  Timer? _localDataDebounce;
 
   bool _isDateExpired(String dateStr) {
     try {
@@ -42,7 +47,39 @@ class _MoneyGoalPageState extends State<MoneyGoalPage> {
   void initState() {
     super.initState();
     goal = widget.goal;
+    LocalDataBus.moneyGoals.addListener(_onLocalDataChanged);
     _loadHistory();
+  }
+
+  @override
+  void dispose() {
+    LocalDataBus.moneyGoals.removeListener(_onLocalDataChanged);
+    _localDataDebounce?.cancel();
+    super.dispose();
+  }
+
+  void _onLocalDataChanged() {
+    _localDataDebounce?.cancel();
+    _localDataDebounce = Timer(const Duration(milliseconds: 60), () {
+      if (mounted) unawaited(_reloadFromLocalBus());
+    });
+  }
+
+  Future<void> _reloadFromLocalBus() async {
+    final goals = await SecureMoneyGoalsStorageService.getGoals();
+    MoneyGoalModel? updated;
+    for (final g in goals) {
+      if (g.id == goal.id) {
+        updated = g;
+        break;
+      }
+    }
+    final loaded = await SecureMoneyGoalsStorageService.getHistory(goal.id);
+    if (!mounted) return;
+    setState(() {
+      if (updated != null) goal = updated;
+      history = loaded;
+    });
   }
 
   Future<void> _loadHistory() async {
@@ -87,84 +124,22 @@ class _MoneyGoalPageState extends State<MoneyGoalPage> {
   }
 
   void _showAmountDialog({required bool isAdding}) {
-    final controller = TextEditingController();
-
-    showDialog(
+    showWaveDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-        ),
-        title: Text(
-          isAdding ? S.of(context).pop : S.of(context).otnt,
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
-        content: TextField(
-          controller: controller,
-          keyboardType:
-              const TextInputType.numberWithOptions(decimal: true),
-          autofocus: true,
-          decoration: InputDecoration(
-            hintText: S.of(context).vvedsum,
-            hintStyle: const TextStyle(
-              color: Color.fromARGB(255, 110, 110, 110),
-            ),
-            prefixText: '${goal.currency} ',
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(34),
-              borderSide: BorderSide(
-                color: Colors.grey.withOpacity(0.4),
-                width: 1,
-              ),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(34),
-              borderSide: BorderSide(
-                color: Colors.grey.withOpacity(0.4),
-                width: 1,
-              ),
-            ),
-          ),
-        ),
-        actionsAlignment: MainAxisAlignment.center,
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(
-              S.of(context).ot,
-              style: TextStyle(
-                fontSize: 18,
-                color: Theme.of(context).brightness == Brightness.dark
-                    ? Colors.white
-                    : Colors.black,
-              ),
-            ),
-          ),
-          TextButton(
-            onPressed: () {
-              final value = double.tryParse(controller.text);
-              if (value != null && value > 0) {
-                Navigator.pop(context);
-                _updateAmount(value, isAdding: isAdding);
-              }
-            },
-            child: Text(
-              'OK',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-                color: Theme.of(context).brightness == Brightness.dark
-                    ? Colors.white
-                    : Colors.black,
-              ),
-            ),
-          ),
-        ],
-      ),
+      builder: (dialogContext) {
+        return _AmountDialog(
+          isAdding: isAdding,
+          currency: goal.currency,
+          summary:
+              '${goal.currency}${_formatAmount(goal.currentAmount)} → ${goal.currency}${_formatAmount(goal.targetAmount)}',
+          onSubmit: (value) => _updateAmount(value, isAdding: isAdding),
+        );
+      },
     );
   }
 
   void _updateAmount(double value, {required bool isAdding}) async {
+    final wasDone = goal.progress >= 1.0;
     final newCurrent = isAdding
         ? (goal.currentAmount + value).clamp(0.0, goal.targetAmount)
         : (goal.currentAmount - value).clamp(0.0, goal.targetAmount);
@@ -192,6 +167,12 @@ class _MoneyGoalPageState extends State<MoneyGoalPage> {
     try {
       await SecureMoneyGoalsStorageService.updateGoal(goal);
       await SecureMoneyGoalsStorageService.addHistory(goal.id, entry);
+      if (isAdding) {
+        await SecureYearWrapStorage.recordMoneySaved(value);
+      }
+      if (!wasDone && newProgress >= 1.0) {
+        await SecureYearWrapStorage.recordMoneyGoalCompleted();
+      }
     } catch (e) {
       print('Error updating goal: $e');
     }
@@ -200,8 +181,20 @@ class _MoneyGoalPageState extends State<MoneyGoalPage> {
   @override
   Widget build(BuildContext context) {
     final isDone = goal.progress >= 1.0;
-    return Scaffold(
-      appBar: AppBar(),
+    final tipFp =
+        'm_${goal.id}_${(goal.progress * 20).round()}_${history.length}';
+    return AiEntryHost(
+      currentGoalId: goal.id,
+      uiScreen: 'money_goal',
+      tipScopeKey: 'money_${goal.id}',
+      tipFingerprint: tipFp,
+      tipContext: {
+        'currentGoalId': goal.id,
+        'uiScreen': 'money_goal',
+        'moneyGoals': [goal.toJson()],
+        'moneyHistory': history.map((e) => e.toJson()).toList(),
+      },
+      appBarBuilder: (context, aiActions) => AppBar(actions: aiActions),
       body: SingleChildScrollView(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -513,4 +506,161 @@ class _MoneyGoalPageState extends State<MoneyGoalPage> {
   }
 }
 
-// this code was written by maksy
+class _AmountDialog extends StatefulWidget {
+  final bool isAdding;
+  final String currency;
+  final String summary;
+  final ValueChanged<double> onSubmit;
+
+  const _AmountDialog({
+    required this.isAdding,
+    required this.currency,
+    required this.summary,
+    required this.onSubmit,
+  });
+
+  @override
+  State<_AmountDialog> createState() => _AmountDialogState();
+}
+
+class _AmountDialogState extends State<_AmountDialog> {
+  final TextEditingController _controller = TextEditingController();
+  double? _value;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_onChanged);
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_onChanged);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onChanged() {
+    final parsed = double.tryParse(
+      _controller.text.trim().replaceAll(',', '.'),
+    );
+    final valid =
+        parsed != null && parsed.isFinite && parsed > 0 ? parsed : null;
+    if (valid != _value) {
+      setState(() => _value = valid);
+    }
+  }
+
+  void _submit() {
+    final value = _value;
+    if (value == null) return;
+    Navigator.pop(context);
+    widget.onSubmit(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    const grey = Color.fromARGB(255, 110, 110, 110);
+    final accent = widget.isAdding
+        ? const Color.fromARGB(255, 0, 140, 90)
+        : const Color.fromARGB(255, 200, 70, 70);
+
+    final fieldBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(34),
+      borderSide: BorderSide(
+        color: Colors.grey.withOpacity(0.4),
+        width: 1,
+      ),
+    );
+
+    return WaveDialog(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            widget.isAdding ? S.of(context).pop : S.of(context).otnt,
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+              color: onSurface,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            widget.summary,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 18,
+              color: grey,
+            ),
+          ),
+          const SizedBox(height: 15),
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(
+              decimal: true,
+            ),
+            style: TextStyle(
+              fontSize: 18,
+              color: onSurface,
+            ),
+            onSubmitted: (_) => _submit(),
+            decoration: InputDecoration(
+              hintText: S.of(context).vvedsum,
+              hintStyle: const TextStyle(
+                fontSize: 18,
+                color: grey,
+                overflow: TextOverflow.ellipsis,
+              ),
+              prefixIcon: Padding(
+                padding: const EdgeInsets.only(left: 18, right: 4),
+                child: Text(
+                  widget.currency,
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
+                    color: accent,
+                  ),
+                ),
+              ),
+              prefixIconConstraints: const BoxConstraints(
+                minWidth: 0,
+                minHeight: 0,
+              ),
+              enabledBorder: fieldBorder,
+              focusedBorder: fieldBorder,
+            ),
+          ),
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              Expanded(
+                child: WaveDialogButton(
+                  label: S.of(context).ot,
+                  height: 50,
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: WaveDialogButton(
+                  label: S.of(context).ok,
+                  height: 50,
+                  filled: true,
+                  color: accent,
+                  onPressed: _value != null ? _submit : null,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// this code was written by WAVES

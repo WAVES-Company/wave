@@ -1,10 +1,30 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:wave/storage/secure_key.dart';
 
 class SecureStorageService {
   static const _storage = FlutterSecureStorage();
+  static const _avatarBytesKey = 'usravtscr';
+
+  static Future<void> setSubscribed(bool isSubscribed) async {
+    await _storage.write(key: SecureKeys.wsub, value: isSubscribed.toString());
+  }
+
+  static Future<bool> isSubscribed() async {
+    final value = await _storage.read(key: SecureKeys.wsub);
+    return value == 'true';
+  }
+
+  static Future<void> setExpiryDate(String dateStr) async {
+    await _storage.write(key: SecureKeys.wdatesub, value: dateStr);
+  }
+
+  static Future<String?> getExpiryDate() async {
+    return await _storage.read(key: SecureKeys.wdatesub);
+  }
 
   static Future<void> saveName(String name) async {
     await _storage.write(key: SecureKeys.wname, value: name);
@@ -35,6 +55,27 @@ class SecureStorageService {
   static Future<String?> getMail() async {
     return await _storage.read(key: SecureKeys.wmail);
   }
+  static Future<void> saveAvatarBytes(Uint8List bytes) async {
+    await _storage.write(key: _avatarBytesKey, value: base64Encode(bytes));
+  }
+
+  static Future<Uint8List?> getAvatarBytes() async {
+    try {
+      final file = await getLocalAvatar();
+      if (file != null) {
+        return Uint8List.fromList(await file.readAsBytes());
+      }
+    } catch (_) {}
+
+    final raw = await _storage.read(key: _avatarBytesKey);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return base64Decode(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<File?> getLocalAvatar() async {
     try {
       final directory = await getApplicationDocumentsDirectory();
@@ -87,6 +128,9 @@ class SecureStorageService {
   }
   static Future<void> deleteLocalAvatar() async {
     try {
+      await _storage.delete(key: _avatarBytesKey);
+    } catch (_) {}
+    try {
       final directory = await getApplicationDocumentsDirectory();
       final avatarFile = File('${directory.path}/avatar.png');
       
@@ -100,4 +144,5 @@ class SecureStorageService {
   }
 }
 
-// this code was written by maksy
+
+// this code was written by WAVES

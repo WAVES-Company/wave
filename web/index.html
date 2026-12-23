@@ -17,12 +17,14 @@
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="A new Flutter project.">
+  <meta name="description" content="wave of goals">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="wave">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
@@ -31,8 +33,202 @@
 
   <title>wave</title>
   <link rel="manifest" href="manifest.json">
-</head>
-<body>
+  <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <style>
+    /* Fill the iOS status-bar area (black-translucent + viewport-fit=cover). */
+    html, body { margin: 0; padding: 0; position: fixed; top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none; background-color: #FFFFFF; }
+    @media (prefers-color-scheme: dark) {
+      html, body { background-color: #000000; }
+    }
+    /* Blank splash — solid color only, no text (Flutter boots on top). */
+    #wave-splash {
+      position: fixed; inset: 0; z-index: 999999;
+      background: #FFFFFF;
+      transition: opacity .18s ease;
+    }
+    #wave-splash.hidden { opacity: 0; pointer-events: none; }
+    @media (prefers-color-scheme: dark) {
+      #wave-splash { background: #000000; }
+    }
+  </style>
+  <link rel="preload" href="main.dart.js" as="script">
+  <link rel="preload" href="flutter_bootstrap.js" as="script">
+  <script>
+    /* iOS PWA: viewport size/offset can be measured wrong at launch (taps land offset).
+       Reset scroll and make Flutter re-measure after short delays. */
+    (function () {
+      function fix() {
+        window.scrollTo(0, 0);
+        window.dispatchEvent(new Event('resize'));
+      }
+      var timers = [];
+      function schedule() {
+        window.scrollTo(0, 0);
+        timers.forEach(clearTimeout);
+        timers = [50, 300, 1000].map(function (ms) { return setTimeout(fix, ms); });
+      }
+      window.addEventListener('load', schedule);
+      window.addEventListener('pageshow', schedule);
+      window.addEventListener('orientationchange', schedule);
+      document.addEventListener('focusout', schedule);
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', schedule);
+        window.visualViewport.addEventListener('scroll', schedule);
+      }
+    })();
+  </script>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script>
+    (function () {
+      var tw = window.Telegram && window.Telegram.WebApp;
+      if (!tw) return;
+      tw.ready();
+      tw.expand();
+      if (typeof tw.disableVerticalSwipes === 'function') {
+        tw.disableVerticalSwipes();
+      }
+    })();
+  </script>
+  </head>
+  <body>
+  <div id="wave-splash" aria-hidden="true"></div>
+
+  <div id="wave-ios-privacy" aria-hidden="true"></div>
+
+  <style>
+    #wave-ios-privacy {
+      position: fixed;
+      inset: 0;
+      z-index: 2147483647;
+      display: none;
+      background: rgba(0, 0, 0, 0.65);
+      -webkit-backdrop-filter: blur(25px);
+      backdrop-filter: blur(25px);
+      pointer-events: all;
+    }
+
+    #wave-ios-privacy.active {
+      display: block;
+    }
+  </style>
+
+  <script>
+  (function () {
+    const isIOS =
+      /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+    const isStandalone =
+      navigator.standalone === true ||
+      window.matchMedia('(display-mode: standalone)').matches;
+
+    if (!isIOS || !isStandalone) return;
+
+    const overlay = document.getElementById('wave-ios-privacy');
+
+    function protect() {
+      overlay.classList.add('active');
+    }
+
+    function reveal() {
+      overlay.classList.remove('active');
+    }
+
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'hidden') {
+        protect();
+      } else {
+        reveal();
+      }
+    });
+
+    window.addEventListener('pagehide', protect);
+    window.addEventListener('pageshow', reveal);
+
+  })();
+  </script>
+
+  <script>
+    /* Kill any old PWA service worker once — it was pinning stale JS. */
+    (function () {
+      try {
+        if (!('serviceWorker' in navigator)) return;
+        navigator.serviceWorker.getRegistrations().then(function (regs) {
+          regs.forEach(function (r) { r.unregister(); });
+        });
+        if (window.caches) {
+          caches.keys().then(function (keys) {
+            keys.forEach(function (k) { caches.delete(k); });
+          });
+        }
+      } catch (_) {}
+    })();
+  </script>
+  <script src="push_crypto.js"></script>
   <script src="flutter_bootstrap.js" async></script>
+  <style>
+    /* Prevent Flutter web a11y overlay from painting ghost labels. */
+    flt-semantics-placeholder { display: none !important; }
+    flt-semantics-host, flt-semantics { opacity: 0 !important; }
+  </style>
+  <script>
+    /* Hide splash once Flutter paints (or after a safety timeout). */
+    (function () {
+      var splash = document.getElementById('wave-splash');
+      if (!splash) return;
+      var done = false;
+      function hide() {
+        if (done) return;
+        done = true;
+        splash.classList.add('hidden');
+        setTimeout(function () { splash.remove(); }, 260);
+      }
+      window.addEventListener('flutter-first-frame', hide);
+      // Fallback if the custom event is missing on some builds.
+      var obs = new MutationObserver(function () {
+        if (document.querySelector('flutter-view, flt-glass-pane, canvas')) hide();
+      });
+      obs.observe(document.body, { childList: true, subtree: true });
+      setTimeout(hide, 8000);
+    })();
+  </script>
+  <!-- iOS Safari: "Add to Home Screen" hint (hidden when installed / standalone). -->
+  <style>
+    #a2hs { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 2147483647; pointer-events: auto; display: flex; align-items: center; gap: 10px; padding: 14px 14px 14px 16px; border-radius: 18px; background: rgba(28, 28, 30, 0.82); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); border: 1px solid rgba(255, 255, 255, 0.12); color: #fff; font: 15px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5); opacity: 0; transform: translateY(20px); transition: opacity .3s, transform .3s; max-width: 480px; margin: 0 auto; }
+    #a2hs.show { opacity: 1; transform: none; }
+    #a2hs svg { width: 18px; height: 18px; vertical-align: -3px; margin: 0 2px; }
+    #a2hs-text { flex: 1; }
+    #a2hs-close { flex: none; width: 30px; height: 30px; border: 0; border-radius: 15px; background: rgba(255, 255, 255, 0.14); color: #fff; display: flex; align-items: center; justify-content: center; line-height: 1; padding: 0; cursor: pointer; }
+  </style>
+  <script>
+    (function () {
+      try {
+        var ua = navigator.userAgent || '';
+        var ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        var standalone = navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+        if (!ios || standalone) return;
+        if (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) return;
+        var share = '<svg viewBox="0 0 24 24" fill="none" stroke="#0A84FF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="M8 7l4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg>';
+        var ru = /^ru/i.test(navigator.language || '');
+        var text = ru
+          ? 'Установите wave на iPhone: нажмите «Поделиться» ' + share + ' внизу, затем «На экран „Домой“»'
+          : 'Install wave on your iPhone: tap Share ' + share + ' below, then “Add to Home Screen”';
+        setTimeout(function () {
+          var card = document.createElement('div');
+          card.id = 'a2hs';
+          card.setAttribute('role', 'dialog');
+          card.innerHTML = '<div id="a2hs-text">' + text + '</div><button id="a2hs-close" type="button" aria-label="' + (ru ? 'Закрыть' : 'Close') + '"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" style="width:12px;height:12px;margin:0;vertical-align:0"><path d="M1 1l10 10M11 1L1 11"/></svg></button>';
+          document.body.appendChild(card);
+          requestAnimationFrame(function () { card.classList.add('show'); });
+          card.querySelector('#a2hs-close').addEventListener('click', function (e) {
+            e.stopPropagation();
+            card.classList.remove('show');
+            setTimeout(function () { card.remove(); }, 300);
+          });
+        }, 1500);
+      } catch (_) {}
+    })();
+  </script>
 </body>
 </html>

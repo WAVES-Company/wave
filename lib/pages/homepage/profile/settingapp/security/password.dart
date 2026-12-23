@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:wave/generated/l10n.dart';
 import 'package:wave/services/data_sync_service.dart';
+import 'package:wave/widgets/wave_dialog.dart';
 
 class PasswordPage extends StatefulWidget {
   const PasswordPage({super.key});
@@ -97,27 +98,21 @@ class _PasswordPageState extends State<PasswordPage> {
                 ),
                 const SizedBox(height: 30),
                 
-                ElevatedButton(
+                WaveDialogButton(
+                  label: S.of(context).smen,
+                  filled: true,
+                  color: isDarkMode ? Colors.white : Colors.black,
                   onPressed: _isLoading ? null : _handlePasswordChange,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: isDarkMode ? Colors.white : Colors.black,
-                    foregroundColor: isDarkMode ? Colors.black : Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(34),
-                    ),
-                  ),
                   child: _isLoading
-                      ? const SizedBox(
+                      ? SizedBox(
                           height: 20,
                           width: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: isDarkMode ? Colors.black : Colors.white,
+                          ),
                         )
-                      : Text(
-                          S.of(context).smen,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                        ),
+                      : null,
                 ),
               ],
             ),
@@ -152,4 +147,4 @@ class _PasswordPageState extends State<PasswordPage> {
   }
 }
 
-// this code was written by maksy
+// this code was written by WAVES

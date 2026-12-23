@@ -9,4 +9,4 @@ class PinPage extends StatelessWidget {
   }
 }
 
-// this code was written by maksy
+// this code was written by WAVES

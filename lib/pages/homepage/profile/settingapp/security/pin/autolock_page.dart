@@ -112,4 +112,4 @@ class _AutoLockPageState extends State<AutoLockPage> {
   }
 }
 
-// this code was written by maksy
+// this code was written by WAVES

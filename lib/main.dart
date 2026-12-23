@@ -1,71 +1,106 @@
-import 'dart:io' show Platform;
+import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:wave/generated/l10n.dart';
+import 'package:wave/l10n/supported_locales.dart';
 import 'package:wave/pages/homepage.dart';
 import 'package:wave/pages/homepage/profile/settingapp/notifications.dart';
 import 'package:wave/pages/homepage/profile/settingapp/security/pin/lockscreen.dart';
+import 'package:cryptography_flutter/cryptography_flutter.dart';
 import 'package:wave/services/data_sync_service.dart';
 import 'package:wave/storage/pin_service.dart';
 import 'package:wave/storage/secure.dart';
+import 'package:wave/storage/secure_year_wrap.dart';
 import 'package:flutter/services.dart';
 
-void main() async {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await initNotifications();
-  await dotenv.load(fileName: ".env");
+  FlutterCryptography.enable();
+
+  await dotenv.load(fileName: '.env');
   await Supabase.initialize(
     url: dotenv.env['SUPABASE_URL']!,
     anonKey: dotenv.env['SUPABASE_PUBLISHABLE_KEY']!,
     authOptions: const FlutterAuthClientOptions(
-      authFlowType: AuthFlowType.pkce, 
+      authFlowType: AuthFlowType.pkce,
     ),
   );
-  print('Initializing crypto engine at startup...');
-  final bool cryptoInitialized = await CryptoEngine.initLocalKey();
 
-  if (cryptoInitialized) {
-    print('Local encryption key (DEK) successfully loaded.');
-  } else {
-    print('Local key missing (user not authorized)');
-  }
-  DataSyncService.startInternetListener();
+  unawaited(_loadUiPrefs());
 
-  final String? savedLang = await SecureStorageService.getLanguage();
-
-  if (savedLang != null) {
-    localeNotifier.value = Locale(savedLang);
-  } else {
-    final deviceLocale = PlatformDispatcher.instance.locale;
-    
-    if (deviceLocale.languageCode == 'ru') {
-      localeNotifier.value = const Locale('ru');
-    } else {
-      localeNotifier.value = const Locale('en');
-    }
-  }
-  final String? savedTheme = await SecureStorageService.getTheme();
-  if (savedTheme != null) {
-    if (savedTheme == 'light') themeNotifier.value = ThemeMode.light;
-    if (savedTheme == 'dark') themeNotifier.value = ThemeMode.dark;
-    if (savedTheme == 'system') themeNotifier.value = ThemeMode.system;
-  }
-
-  final double? savedSize = await SecureStorageService.getTextSize();
-  if (savedSize != null) {
-    textSizeNotifier.value = savedSize;
-  }
-
-  final bool? savedBold = await SecureStorageService.getBoldText();
-  if (savedBold != null) {
-    boldTextNotifier.value = savedBold;
-    boldTextOverrideNotifier.value = true;
-  }
   runApp(const MyApp());
+
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    unawaited(_deferredStartup());
+  });
+}
+
+Future<void> _loadUiPrefs() async {
+  try {
+    final prefs = await Future.wait([
+      SecureStorageService.getLanguage(),
+      SecureStorageService.getTheme(),
+      SecureStorageService.getTextSize(),
+      SecureStorageService.getBoldText(),
+    ]);
+    final String? savedLang = prefs[0] as String?;
+    final String? savedTheme = prefs[1] as String?;
+    final double? savedSize = prefs[2] as double?;
+    final bool? savedBold = prefs[3] as bool?;
+
+    if (savedLang != null) {
+      final saved = WaveLocales.normalize(savedLang) ?? 'en';
+      localeNotifier.value = Locale(saved);
+    } else {
+      final deviceLocale = PlatformDispatcher.instance.locale;
+      final code = WaveLocales.normalize(deviceLocale.languageCode);
+      localeNotifier.value =
+          code != null ? Locale(code) : const Locale('en');
+    }
+    if (savedTheme != null) {
+      if (savedTheme == 'light') themeNotifier.value = ThemeMode.light;
+      if (savedTheme == 'dark') themeNotifier.value = ThemeMode.dark;
+      if (savedTheme == 'system') themeNotifier.value = ThemeMode.system;
+    }
+    if (savedSize != null) {
+      textSizeNotifier.value = savedSize;
+    }
+    if (savedBold != null) {
+      boldTextNotifier.value = savedBold;
+      boldTextOverrideNotifier.value = true;
+    }
+  } catch (e) {
+    print('UI prefs load skipped: $e');
+  }
+}
+
+Future<void> _deferredStartup() async {
+  try {
+    await initNotifications();
+  } catch (e, st) {
+    print('initNotifications skipped: $e');
+    print(st);
+  }
+
+  try {
+    await CryptoEngine.ensureLocalKey();
+  } catch (e) {
+    print('Crypto init deferred error: $e');
+  }
+
+  SecureYearWrapStorage.onChanged = () async {
+    DataSyncService.scheduleUploadStatistics();
+  };
+
+  await Future<void>.delayed(
+    Duration(milliseconds: kIsWeb ? 1200 : 600),
+  );
+  DataSyncService.startInternetListener(syncNow: true);
 }
 
 final ValueNotifier<bool> isLockedNotifier = ValueNotifier(false);
@@ -76,6 +111,17 @@ final ValueNotifier<bool> boldTextNotifier = ValueNotifier(false);
 final ValueNotifier<bool> boldTextOverrideNotifier = ValueNotifier(false);
 final ValueNotifier<Locale> localeNotifier = ValueNotifier(const Locale('en')); 
 final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier(ThemeMode.system);
+
+const SnackBarThemeData waveSnackBarTheme = SnackBarThemeData(
+  behavior: SnackBarBehavior.floating,
+  backgroundColor: Colors.black,
+  elevation: 6,
+  shape: RoundedRectangleBorder(
+    borderRadius: BorderRadius.all(Radius.circular(34)),
+  ),
+  insetPadding: EdgeInsets.fromLTRB(16, 16, 16, 16),
+  contentTextStyle: TextStyle(color: Colors.white, fontSize: 16),
+);
 
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
@@ -102,7 +148,7 @@ class MyApp extends StatelessWidget {
                         useMaterial3: true,
                         brightness: Brightness.light,
                         scaffoldBackgroundColor: Colors.white,
-                        cardColor: Colors.white,
+                        cardColor: Colors.white.withOpacity(0.7), 
                         shadowColor: Colors.black.withOpacity(0.25),
                         colorScheme: const ColorScheme.light(
                           background: Colors.white,
@@ -130,13 +176,14 @@ class MyApp extends StatelessWidget {
                           trackOutlineColor:
                               WidgetStateProperty.all(Colors.transparent),
                         ),
+                        snackBarTheme: waveSnackBarTheme,
                       ),
                       darkTheme: ThemeData(
                         useMaterial3: true,
                         brightness: Brightness.dark,
                         scaffoldBackgroundColor: Colors.black,
-                        cardColor: const Color(0xFF1E1E1E),
-                        shadowColor: Colors.black.withOpacity(0.5),
+                        cardColor: const Color(0xFF1E1E1E).withOpacity(0.75),
+                        shadowColor: Colors.black.withOpacity(1.0),
                         colorScheme: const ColorScheme.dark(
                           background: Colors.black,
                           surface: Colors.black,
@@ -163,6 +210,7 @@ class MyApp extends StatelessWidget {
                           trackOutlineColor:
                               WidgetStateProperty.all(Colors.transparent),
                         ),
+                        snackBarTheme: waveSnackBarTheme,
                       ),
                       localizationsDelegates: const [
                         S.delegate,
@@ -279,6 +327,12 @@ class _AppLockState extends State<_AppLock> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     switch (state) {
       case AppLifecycleState.inactive:
+        if (kIsWeb) break;
+        _backgroundTime ??= DateTime.now();
+        if (_pinEnabled && !_obscured) {
+          setState(() => _obscured = true);
+        }
+        break;
       case AppLifecycleState.paused:
       case AppLifecycleState.hidden:
         _backgroundTime ??= DateTime.now();
@@ -293,7 +347,7 @@ class _AppLockState extends State<_AppLock> with WidgetsBindingObserver {
         break;
     }
   }
-
+  
   Future<void> _handleResume() async {
     final bgTime = _backgroundTime;
     _backgroundTime = null;
@@ -310,7 +364,11 @@ class _AppLockState extends State<_AppLock> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    if (!_initialized) return const SizedBox();
+    if (!_initialized) {
+      return ColoredBox(
+        color: Theme.of(context).scaffoldBackgroundColor,
+      );
+    }
     if (_locked) {
       return LockScreen(
         onUnlocked: () => setState(() {
@@ -336,4 +394,4 @@ class _AppLockState extends State<_AppLock> with WidgetsBindingObserver {
   }
 }
 
-// this code was written by maksy
+// this code was written by WAVES

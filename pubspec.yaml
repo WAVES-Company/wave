@@ -3,7 +3,7 @@ description: "wave of goals"
 
 publish_to: 'none'
 
-version: 1.1.1+4
+version: 3.2.2+11
 
 environment:
   sdk: ^3.10.7
@@ -38,10 +38,39 @@ dependencies:
   encrypt: ^5.0.3
   cryptography: ^2.3.4
   cryptography_flutter: ^2.3.4
+  google_generative_ai: ^0.4.6
+  flutter_markdown: ^0.7.3
+  web: ^1.1.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  change_app_package_name: ^1.5.0
+  flutter_launcher_icons: ^0.14.4
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/icons/appicon/icon.png"
+
+  adaptive_icon_background: "#FFFFFF"
+  adaptive_icon_foreground: "assets/icons/appicon/icon.png"
+
+  web:
+    generate: true
+    image_path: "assets/icons/appicon/icon.png"
+    background_color: "#FFFFFF"
+    theme_color: "#158DA8"
+
+  windows:
+    generate: true
+    image_path: "assets/icons/appicon/icon.png"
+    icon_size: 256
+
+  macos:
+    generate: true
+    image_path: "assets/icons/appicon/icon.png"
 
 flutter:
   assets:
@@ -49,6 +78,8 @@ flutter:
     - assets/icons/sectionicons/white/
     - assets/icons/pageicons/off/
     - assets/icons/pageicons/on/
+    - assets/icons/appicon/
+    - assets/splash/
     - .env
 
   fonts:
