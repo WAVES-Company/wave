@@ -24,7 +24,7 @@
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="apple-mobile-web-app-title" content="wave">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
@@ -36,7 +36,6 @@
   <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
   <style>
-    /* Fill the iOS status-bar area (black-translucent + viewport-fit=cover). */
     html, body {
       margin: 0; padding: 0; position: fixed; top: 0; right: 0; bottom: 0; left: 0;
       width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none;
@@ -44,17 +43,18 @@
       touch-action: manipulation;
       -webkit-tap-highlight-color: transparent;
     }
-    /* Keep iOS ProMotion / 120 Hz rAF unlocked while Flutter's canvas runs. */
     #wave-hz {
-      position: fixed; width: 1px; height: 1px; left: 0; top: 0;
-      pointer-events: none; opacity: 0; contain: strict;
+      position: fixed; width: 2px; height: 2px; left: 0; top: 0;
+      pointer-events: none; opacity: 0.01;
       animation: wave-hz 1s linear infinite;
       will-change: transform;
+      transform: translateZ(0);
+      backface-visibility: hidden;
     }
     @keyframes wave-hz {
-      0% { transform: translate3d(0, 0, 0); }
-      50% { transform: translate3d(0, 0, 0.1px); }
-      100% { transform: translate3d(0, 0, 0); }
+      0% { transform: translate3d(0, 0, 0) rotate(0deg); }
+      50% { transform: translate3d(0, 0, 0.1px) rotate(180deg); }
+      100% { transform: translate3d(0, 0, 0) rotate(360deg); }
     }
     @media (prefers-color-scheme: dark) {
       html, body { background-color: #000000; }
@@ -73,9 +73,10 @@
   <link rel="preload" href="main.dart.js" as="script">
   <link rel="preload" href="flutter_bootstrap.js" as="script">
   <script>
-    /* iOS PWA: viewport can be wrong at launch. Do NOT listen to
-       visualViewport scroll — it fires during finger movement and caps the UI at 60 fps. */
     (function () {
+      var standalone = navigator.standalone === true ||
+        (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+      if (standalone) return;
       function fix() {
         window.scrollTo(0, 0);
         window.dispatchEvent(new Event('resize'));
@@ -106,6 +107,20 @@
   </head>
   <body>
   <div id="wave-hz" aria-hidden="true"></div>
+  <script>
+    (function () {
+      var running = true;
+      function tick() {
+        if (!running) return;
+        requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+      document.addEventListener('visibilitychange', function () {
+        running = document.visibilityState !== 'hidden';
+        if (running) requestAnimationFrame(tick);
+      });
+    })();
+  </script>
   <div id="wave-splash" aria-hidden="true"></div>
 
   <div id="wave-ios-privacy" aria-hidden="true"></div>
@@ -183,8 +198,11 @@
   <script src="flutter_bootstrap.js" async></script>
   <style>
     /* Prevent Flutter web a11y overlay from painting ghost labels. */
-    flt-semantics-placeholder { display: none !important; }
-    flt-semantics-host, flt-semantics { opacity: 0 !important; }
+    flt-semantics-placeholder { display: none !important; pointer-events: none !important; }
+    flt-semantics-host, flt-semantics {
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
   </style>
   <script>
     /* Hide splash once Flutter paints (or after a safety timeout). */

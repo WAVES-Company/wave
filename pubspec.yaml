@@ -3,7 +3,7 @@ description: "wave of goals"
 
 publish_to: 'none'
 
-version: 3.2.3+12
+version: 3.2.3+26
 
 environment:
   sdk: ^3.10.7

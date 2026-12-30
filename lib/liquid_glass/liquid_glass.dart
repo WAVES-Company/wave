@@ -22,7 +22,6 @@ class LiquidGlassPanel extends StatelessWidget {
   final double blurSigma;
   final double tintOpacity;
   final double edgeStrength;
-  final bool shadow;
   final EdgeInsetsGeometry padding;
 
   const LiquidGlassPanel({
@@ -32,7 +31,6 @@ class LiquidGlassPanel extends StatelessWidget {
     this.blurSigma = 0,
     this.tintOpacity = 0.42,
     this.edgeStrength = 1.0,
-    this.shadow = true,
     this.padding = EdgeInsets.zero,
   });
 
@@ -66,28 +64,9 @@ class LiquidGlassPanel extends StatelessWidget {
       );
     }
 
-    return Stack(
-      fit: StackFit.passthrough,
-      clipBehavior: Clip.none,
-      children: [
-        if (shadow)
-          Positioned.fill(
-            child: RepaintBoundary(
-              child: CustomPaint(
-                painter: _ShadowPainter(
-                  radius: radius,
-                  blur: 26,
-                  dy: 9,
-                  color: Colors.black.withValues(alpha: isDark ? 0.40 : 0.12),
-                ),
-              ),
-            ),
-          ),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(radius),
-          child: glass,
-        ),
-      ],
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: glass,
     );
   }
 }
@@ -351,9 +330,9 @@ class _LiquidGlassNavBarState extends State<LiquidGlassNavBar>
             height: panelHeight,
             child: LiquidGlassPanel(
               radius: 34,
-              blurSigma: 0, 
-              tintOpacity: isDark ? 0.50 : 0.55,
-              edgeStrength: 1.1,
+              blurSigma: kIsWeb ? 0 : 18,
+              tintOpacity: isDark ? 0.18 : 0.22,
+              edgeStrength: kIsWeb ? 0.0 : 0.35,
               child: Stack(
                 children: [
                   Positioned(
@@ -478,70 +457,60 @@ class _TabItem extends StatelessWidget {
     final t = Curves.easeOutCubic.transform(closeness);
     final muted = Theme.of(context).brightness == Brightness.dark ? 0.48 : 0.58;
     final labelOpacity = lerpDouble(muted, 1.0, t)!;
-    final scale = lerpDouble(1.0, 1.06, t)!;
-    final offOpacity = (1.0 - t) * muted;
-    final onOpacity = t;
-    final cachePx =
-        (24 * MediaQuery.devicePixelRatioOf(context)).round().clamp(48, 192);
+    final offOp = (1.0 - t).clamp(0.0, 1.0);
+    final onOp = t.clamp(0.0, 1.0);
 
-    return Transform.scale(
-      scale: scale,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          SizedBox(
-            width: 24,
-            height: 24,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                if (offOpacity > 0.01)
-                  Opacity(
-                    opacity: offOpacity,
-                    child: Image.asset(
-                      item.offIcon,
-                      width: 24,
-                      height: 24,
-                      cacheWidth: cachePx,
-                      cacheHeight: cachePx,
-                      filterQuality: FilterQuality.medium,
-                      isAntiAlias: true,
-                      gaplessPlayback: true,
-                    ),
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        SizedBox(
+          width: 24,
+          height: 24,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              if (offOp > 0.01)
+                Opacity(
+                  opacity: offOp,
+                  child: Image.asset(
+                    item.offIcon,
+                    width: 24,
+                    height: 24,
+                    filterQuality: FilterQuality.medium,
+                    gaplessPlayback: true,
+                    excludeFromSemantics: true,
                   ),
-                if (onOpacity > 0.01)
-                  Opacity(
-                    opacity: onOpacity,
-                    child: Image.asset(
-                      item.onIcon,
-                      width: 24,
-                      height: 24,
-                      cacheWidth: cachePx,
-                      cacheHeight: cachePx,
-                      filterQuality: FilterQuality.medium,
-                      isAntiAlias: true,
-                      gaplessPlayback: true,
-                    ),
+                ),
+              if (onOp > 0.01)
+                Opacity(
+                  opacity: onOp,
+                  child: Image.asset(
+                    item.onIcon,
+                    width: 24,
+                    height: 24,
+                    filterQuality: FilterQuality.medium,
+                    gaplessPlayback: true,
+                    excludeFromSemantics: true,
                   ),
-              ],
-            ),
+                ),
+            ],
           ),
-          const SizedBox(height: 3),
-          Text(
-            item.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              height: 1.0,
-              fontFeatures: const [FontFeature.tabularFigures()],
-              color: textColor.withValues(alpha: labelOpacity),
-            ),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          item.label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            height: 1.0,
+            fontFeatures: const [FontFeature.tabularFigures()],
+            color: textColor.withValues(alpha: labelOpacity),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -613,53 +582,6 @@ void _paintRim(
   );
 }
 
-class _ShadowPainter extends CustomPainter {
-  final double radius;
-  final double blur;
-  final double dy;
-  final Color color;
-
-  const _ShadowPainter({
-    required this.radius,
-    required this.blur,
-    required this.dy,
-    required this.color,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final Rect rect = Offset.zero & size;
-    final RRect rrect = RRect.fromRectAndRadius(rect, Radius.circular(radius));
-    final double bleed = blur * 1.5 + dy.abs() + 4;
-
-    final Path outside = Path.combine(
-      PathOperation.difference,
-      Path()..addRect(rect.inflate(bleed)),
-      Path()..addRRect(rrect),
-    );
-
-    canvas.save();
-    canvas.clipPath(outside);
-    canvas.drawRRect(
-      rrect.shift(Offset(0, dy)),
-      Paint()
-        ..color = color
-        ..maskFilter = kIsWeb
-            ? null
-            : MaskFilter.blur(BlurStyle.normal, blur / 2),
-    );
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(covariant _ShadowPainter old) {
-    return old.radius != radius ||
-        old.blur != blur ||
-        old.dy != dy ||
-        old.color != color;
-  }
-}
-
 class _PanelBodyPainter extends CustomPainter {
   final Color base;
   final double tint;
@@ -678,47 +600,50 @@ class _PanelBodyPainter extends CustomPainter {
     final Rect rect = Offset.zero & size;
     final RRect rrect = RRect.fromRectAndRadius(rect, Radius.circular(radius));
 
+    final double fill = (tint * 1.35).clamp(0.08, 0.92);
     canvas.drawRRect(
       rrect,
       Paint()
         ..color = (isDark ? const Color(0xFF2A2A2C) : const Color(0xFFF4F4F6))
-            .withValues(alpha: isDark ? 0.92 : 0.94),
+            .withValues(alpha: fill),
     );
     canvas.drawRRect(
       rrect,
-      Paint()..color = base.withValues(alpha: tint * 0.35),
+      Paint()..color = base.withValues(alpha: tint * (kIsWeb ? 0.35 : 0.25)),
     );
 
-    canvas.drawRRect(
-      rrect,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Colors.white.withValues(alpha: isDark ? 0.16 : 0.55),
-            Colors.white.withValues(alpha: isDark ? 0.04 : 0.18),
-            Colors.white.withValues(alpha: 0.0),
-            Colors.black.withValues(alpha: isDark ? 0.14 : 0.04),
-          ],
-          stops: const [0.0, 0.28, 0.62, 1.0],
-        ).createShader(rect),
-    );
+    if (!kIsWeb) {
+      canvas.drawRRect(
+        rrect,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Colors.white.withValues(alpha: isDark ? 0.16 : 0.55),
+              Colors.white.withValues(alpha: isDark ? 0.04 : 0.18),
+              Colors.white.withValues(alpha: 0.0),
+              Colors.black.withValues(alpha: isDark ? 0.14 : 0.04),
+            ],
+            stops: const [0.0, 0.28, 0.62, 1.0],
+          ).createShader(rect),
+      );
 
-    canvas.drawRRect(
-      rrect,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Colors.white.withValues(alpha: isDark ? 0.12 : 0.28),
-            Colors.white.withValues(alpha: 0.0),
-            Colors.white.withValues(alpha: isDark ? 0.04 : 0.10),
-          ],
-          stops: const [0.0, 0.45, 1.0],
-        ).createShader(rect),
-    );
+      canvas.drawRRect(
+        rrect,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Colors.white.withValues(alpha: isDark ? 0.12 : 0.28),
+              Colors.white.withValues(alpha: 0.0),
+              Colors.white.withValues(alpha: isDark ? 0.04 : 0.10),
+            ],
+            stops: const [0.0, 0.45, 1.0],
+          ).createShader(rect),
+      );
+    }
   }
 
   @override
