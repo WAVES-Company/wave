@@ -7,10 +7,11 @@ class HelpForm extends StatelessWidget {
   const HelpForm({super.key});
   Future<void> openLink() async {
     final Uri url = Uri.parse('https://t.me/WOFSupport_bot');
-    await launchUrl(
-      url,
-      mode: LaunchMode.externalApplication
-    );
+    try {
+      await launchUrl(url, mode: LaunchMode.externalApplication);
+    } catch (e) {
+      debugPrint('launchUrl skipped: $e');
+    }
   }
   Future<void> openEmail(BuildContext context) async {
   final email = S.of(context).supportEmail;
@@ -25,7 +26,11 @@ class HelpForm extends StatelessWidget {
       'body': body,
     },
   );
-  await launchUrl(uri);
+  try {
+    await launchUrl(uri);
+  } catch (e) {
+    debugPrint('mailto skipped: $e');
+  }
 }
   @override
   Widget build(BuildContext context) {

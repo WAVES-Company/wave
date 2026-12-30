@@ -20,13 +20,14 @@ class PriorityGoalPicker extends StatelessWidget {
     required this.onGoalChanged,
   });
 
-  static const double rowHeight = 40;
+  static const double rowHeight = 44;
   static const double circleSize = 22;
   static const double emojiSize = 24;
+  static const double emojiHit = 34;
   static const double itemGap = 12;
-  static const double selectScale = 1.22;
+  static const double selectScale = 1.32;
   static const double edgePad =
-      emojiSize * (selectScale - 1) / 2 + 4;
+      emojiHit * (selectScale - 1) / 2 + 4;
 
   @override
   Widget build(BuildContext context) {
@@ -114,15 +115,27 @@ class _PriorityRow extends StatelessWidget {
                 right: i < values.length - 1 ? PriorityGoalPicker.itemGap : 0,
               ),
               child: AnimatedScale(
-                scale: selectedImportance == values[i] ? 1.2 : 1.0,
+                scale: selectedImportance == values[i] ? 1.35 : 1.0,
                 duration: const Duration(milliseconds: 180),
                 curve: Curves.easeOut,
-                child: Container(
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOut,
                   width: PriorityGoalPicker.circleSize,
                   height: PriorityGoalPicker.circleSize,
                   decoration: BoxDecoration(
                     color: _importanceColor(values[i]),
                     shape: BoxShape.circle,
+                    boxShadow: selectedImportance == values[i]
+                        ? [
+                            BoxShadow(
+                              color: _importanceColor(values[i])
+                                  .withOpacity(0.45),
+                              blurRadius: 8,
+                              offset: const Offset(0, 2),
+                            ),
+                          ]
+                        : null,
                   ),
                 ),
               ),
@@ -218,7 +231,7 @@ class _GoalRowState extends State<_GoalRow> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final contentWidth = PriorityGoalPicker.edgePad * 2 +
-            widget.goals.length * PriorityGoalPicker.emojiSize +
+            widget.goals.length * PriorityGoalPicker.emojiHit +
             (widget.goals.length - 1).clamp(0, 999) *
                 PriorityGoalPicker.itemGap;
         final needsScroll = contentWidth > constraints.maxWidth;
@@ -301,7 +314,7 @@ class _GoalEmoji extends StatelessWidget {
   Widget build(BuildContext context) {
     final emoji = _displayEmoji(goal.emoji);
     final vPad =
-        (PriorityGoalPicker.rowHeight - PriorityGoalPicker.emojiSize) / 2;
+        (PriorityGoalPicker.rowHeight - PriorityGoalPicker.emojiHit) / 2;
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -313,17 +326,19 @@ class _GoalEmoji extends StatelessWidget {
           duration: const Duration(milliseconds: 180),
           curve: Curves.easeOut,
           child: SizedBox(
-            width: PriorityGoalPicker.emojiSize,
-            height: PriorityGoalPicker.emojiSize,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                emoji,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: PriorityGoalPicker.emojiSize,
-                  height: 1.0,
-                  leadingDistribution: TextLeadingDistribution.even,
+            width: PriorityGoalPicker.emojiHit,
+            height: PriorityGoalPicker.emojiHit,
+            child: Center(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  emoji,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: PriorityGoalPicker.emojiSize,
+                    height: 1.0,
+                    leadingDistribution: TextLeadingDistribution.even,
+                  ),
                 ),
               ),
             ),

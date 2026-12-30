@@ -6,6 +6,7 @@ import 'package:wave/pages/homepage.dart';
 import 'package:wave/pages/homepage/goals/regulargoal/regulargoalPage.dart';
 import 'package:wave/services/data_sync_service.dart';
 import 'package:wave/storage/model/statistics_model.dart';
+import 'package:wave/storage/secure.dart';
 import 'package:wave/storage/secure_planner.dart';
 import 'package:wave/storage/secure_goals.dart';
 import 'package:wave/storage/secure_statistics.dart';
@@ -235,7 +236,9 @@ class _StatisticsPageState extends State<StatisticsPage> {
       }
     }
 
-    if (hasCompletedTaskToday && !alreadyFinishedToday) {
+    if (hasCompletedTaskToday &&
+        !alreadyFinishedToday &&
+        await SecureStorageService.isSubscribed()) {
       final oldStreak = _streakDays;
       _streakDays += 1;
       _lastCompletedDay = now;
@@ -249,7 +252,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
       DataSyncService.uploadStatistics();
 
       if (mounted) {
-        DynamicIslandStreak.show(
+        await DynamicIslandStreak.show(
           context,
           oldStreak: oldStreak,
           newStreak: _streakDays,

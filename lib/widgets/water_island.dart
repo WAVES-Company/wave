@@ -3,6 +3,7 @@ import 'dart:ui' show ImageFilter, lerpDouble;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:wave/generated/l10n.dart';
+import 'package:wave/storage/secure.dart';
 
 const double _kPanelRadius = 34;
 const double _kPanelMinHeight = 108;
@@ -244,13 +245,19 @@ class _ShimmerPainter extends CustomPainter {
 
 
 class DynamicIslandStreak {
-  static void show(
+  static Future<void> show(
     BuildContext context, {
     required int oldStreak,
     required int newStreak,
     String? emoji,
     bool showStreakText = true,
-  }) {
+  }) async {
+    if (!await SecureStorageService.isSubscribed()) {
+      debugPrint('[DynamicIsland] skipped: no subscription');
+      return;
+    }
+    if (!context.mounted) return;
+
     debugPrint('[DynamicIsland] show() called: $oldStreak -> $newStreak');
     final overlay = Overlay.of(context);
     late OverlayEntry overlayEntry;

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:wave/storage/secure_key.dart';
@@ -56,7 +57,29 @@ class SecureStorageService {
     return await _storage.read(key: SecureKeys.wmail);
   }
   static Future<void> saveAvatarBytes(Uint8List bytes) async {
-    await _storage.write(key: _avatarBytesKey, value: base64Encode(bytes));
+    try {
+      await _storage.write(key: _avatarBytesKey, value: base64Encode(bytes));
+    } catch (e) {
+      print('Avatar secure-storage write skipped: $e');
+    }
+  }
+
+  static Future<File?> saveAvatarFromBytes(Uint8List bytes) async {
+    if (kIsWeb) {
+      await saveAvatarBytes(bytes);
+      return null;
+    }
+    try {
+      final directory = await getApplicationDocumentsDirectory();
+      final avatarFile = File('${directory.path}/avatar.png');
+      await avatarFile.writeAsBytes(bytes, flush: true);
+      await saveAvatarBytes(bytes);
+      return avatarFile;
+    } catch (e) {
+      print('Error saving avatar bytes to file: $e');
+      await saveAvatarBytes(bytes);
+      return null;
+    }
   }
 
   static Future<Uint8List?> getAvatarBytes() async {

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -13,6 +14,7 @@ import 'package:wave/pages/homepage/profile/settingapp/notifications.dart';
 import 'package:wave/pages/homepage/profile/settingapp/security/pin/lockscreen.dart';
 import 'package:cryptography_flutter/cryptography_flutter.dart';
 import 'package:wave/services/data_sync_service.dart';
+import 'package:wave/platform/os.dart';
 import 'package:wave/storage/pin_service.dart';
 import 'package:wave/storage/secure.dart';
 import 'package:wave/storage/secure_year_wrap.dart';
@@ -20,7 +22,14 @@ import 'package:flutter/services.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  FlutterCryptography.enable();
+  if (kIsWeb) {
+    GestureBinding.instance.resamplingEnabled = true;
+  }
+  try {
+    FlutterCryptography.enable();
+  } catch (e) {
+    print('FlutterCryptography skipped: $e');
+  }
 
   await dotenv.load(fileName: '.env');
   await Supabase.initialize(
@@ -142,6 +151,7 @@ class MyApp extends StatelessWidget {
                   builder: (context, textSize, _) {
                     return MaterialApp(
                       debugShowCheckedModeBanner: false,
+                      scrollBehavior: const WaveScrollBehavior(),
                       locale: locale,
                       themeMode: mode,
                       theme: ThemeData(
@@ -327,7 +337,7 @@ class _AppLockState extends State<_AppLock> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     switch (state) {
       case AppLifecycleState.inactive:
-        if (kIsWeb) break;
+        if (kIsWeb || waveIsDesktop) break;
         _backgroundTime ??= DateTime.now();
         if (_pinEnabled && !_obscured) {
           setState(() => _obscured = true);
@@ -382,14 +392,41 @@ class _AppLockState extends State<_AppLock> with WidgetsBindingObserver {
         widget.child,
         if (_obscured)
           Positioned.fill(
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 25, sigmaY: 25),
-              child: Container(
-                color: Theme.of(context).scaffoldBackgroundColor.withOpacity(0.6),
-              ),
-            ),
+            child: kIsWeb
+                ? ColoredBox(
+                    color: Theme.of(context)
+                        .scaffoldBackgroundColor
+                        .withOpacity(0.92),
+                  )
+                : BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 25, sigmaY: 25),
+                    child: Container(
+                      color: Theme.of(context)
+                          .scaffoldBackgroundColor
+                          .withOpacity(0.6),
+                    ),
+                  ),
           ),
       ],
+    );
+  }
+}
+
+class WaveScrollBehavior extends MaterialScrollBehavior {
+  const WaveScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => const {
+        PointerDeviceKind.touch,
+        PointerDeviceKind.mouse,
+        PointerDeviceKind.trackpad,
+        PointerDeviceKind.stylus,
+      };
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) {
+    return const BouncingScrollPhysics(
+      parent: AlwaysScrollableScrollPhysics(),
     );
   }
 }

@@ -9,6 +9,7 @@ class MoneyGoalModel {
   final String targetDate;
   final double progress;
   final bool pinned;
+  final DateTime updatedAt;
 
   MoneyGoalModel({
     String? id,
@@ -18,7 +19,9 @@ class MoneyGoalModel {
     required this.targetDate,
     this.progress = 0.0,
     this.pinned = false,
-  }) : id = id ?? const Uuid().v4();
+    DateTime? updatedAt,
+  })  : id = id ?? const Uuid().v4(),
+        updatedAt = updatedAt ?? DateTime.now();
 
   Map<String, dynamic> toJson() {
     return {
@@ -29,6 +32,7 @@ class MoneyGoalModel {
       'targetDate': targetDate,
       'progress': progress,
       'pinned': pinned,
+      'updatedAt': updatedAt.toIso8601String(),
     };
   }
 
@@ -64,6 +68,8 @@ class MoneyGoalModel {
           double.tryParse('${json['progress']}') ??
           0.0,
       pinned: json['pinned'] == true || json['pinned'] == 'true',
+      updatedAt: DateTime.tryParse(json['updatedAt']?.toString() ?? '') ??
+          DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
     );
   }
 
@@ -75,6 +81,7 @@ class MoneyGoalModel {
     String? targetDate,
     double? progress,
     bool? pinned,
+    DateTime? updatedAt,
   }) {
     return MoneyGoalModel(
       id: id ?? this.id,
@@ -84,6 +91,7 @@ class MoneyGoalModel {
       targetDate: targetDate ?? this.targetDate,
       progress: progress ?? this.progress,
       pinned: pinned ?? this.pinned,
+      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 }

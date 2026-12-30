@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:wave/generated/l10n.dart';
+import 'package:wave/l10n/supported_locales.dart';
 import 'package:wave/pages/homepage/profile/devices.dart';
 import 'package:wave/services/device_service.dart';
 import 'package:wave/storage/secure.dart';
@@ -54,8 +55,9 @@ class HomeBannerState extends State<HomeBanner> {
     try {
       saved = await SecureStorageService.getLanguage();
     } catch (_) {}
-    final code = saved?.trim().toLowerCase().split(RegExp('[-_]')).first ?? '';
-    final lang = code.isEmpty ? _deviceLang : code;
+    final fromSaved = WaveLocales.normalize(saved);
+    final fromDevice = WaveLocales.normalize(_deviceLang);
+    final lang = fromSaved ?? fromDevice ?? 'en';
     debugPrint('[BANNER] saved: $saved, in use: $lang');
     return lang;
   }
@@ -201,8 +203,27 @@ class HomeBannerState extends State<HomeBanner> {
   }
 
   String _localized(Map<String, dynamic> a, String field) {
-    final value = a['${field}_$_lang'] as String?;
-    return value?.trim() ?? '';
+    String? pick(String code) {
+      final value = a['${field}_$code'];
+      if (value is! String) return null;
+      final trimmed = value.trim();
+      return trimmed.isEmpty ? null : trimmed;
+    }
+
+    final primary = pick(_lang);
+    if (primary != null) return primary;
+
+    if (_lang != 'en') {
+      final en = pick('en');
+      if (en != null) return en;
+    }
+
+    for (final code in WaveLocales.codes) {
+      if (code == _lang || code == 'en') continue;
+      final fallback = pick(code);
+      if (fallback != null) return fallback;
+    }
+    return '';
   }
 
   Widget _button(String text, VoidCallback onTap, {Color? color}) =>
@@ -271,7 +292,10 @@ class HomeBannerState extends State<HomeBanner> {
         if (link != null && link.trim().isNotEmpty) {
           openLink = () {
             final uri = Uri.tryParse(link.trim());
-            if (uri != null) launchUrl(uri, mode: LaunchMode.externalApplication);
+            if (uri != null) {
+              launchUrl(uri, mode: LaunchMode.externalApplication)
+                  .catchError((_) => false);
+            }
           };
         }
         break;

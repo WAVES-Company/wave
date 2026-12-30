@@ -10,8 +10,10 @@ class Security extends StatelessWidget {
 
   Future<void> _openLink(String urlString) async {
     final Uri url = Uri.parse(urlString);
-    if (await canLaunchUrl(url)) {
+    try {
       await launchUrl(url, mode: LaunchMode.externalApplication);
+    } catch (e) {
+      debugPrint('launchUrl skipped: $e');
     }
   }
 

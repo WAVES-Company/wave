@@ -34,7 +34,7 @@ import 'package:wave/storage/local_data_bus.dart';
 import 'package:wave/storage/secure.dart';
 import 'package:wave/storage/secure_goals.dart';
 import 'package:wave/storage/secure_money_goals.dart';
-import 'package:share_plus/share_plus.dart';
+import 'package:wave/platform/os.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:wave/storage/secure_planner.dart';
 import 'package:wave/widgets/subscription_bottom_sheet.dart';
@@ -712,22 +712,25 @@ class _HomepageState extends State<Homepage> with WidgetsBindingObserver {
     final bytes = results[2] as Uint8List?;
     final loadedName = results[3] as String?;
     final loadedMail = results[4] as String?;
-    setState(() {
-      if (loadedName != null && loadedName.trim().isNotEmpty) {
-        usrnm = loadedName;
-      }
-      if (loadedMail != null && loadedMail.trim().isNotEmpty) {
-        ml = loadedMail;
-      }
-      goals = loadedGoals;
-      moneyGoals = loadedMoneyGoals;
-      allGoals = [...loadedGoals, ...loadedMoneyGoals];
-      allGoals.sort((a, b) => a.pinned == b.pinned ? 0 : (a.pinned ? -1 : 1));
-      if (bytes != null) {
-        profileImageBytes = bytes;
-        avatarKey = UniqueKey();
-      }
-    });
+    if (loadedName != null && loadedName.trim().isNotEmpty) {
+      usrnm = loadedName;
+    }
+    if (loadedMail != null && loadedMail.trim().isNotEmpty) {
+      ml = loadedMail;
+    }
+    goals = loadedGoals;
+    moneyGoals = loadedMoneyGoals;
+    allGoals = [...loadedGoals, ...loadedMoneyGoals];
+    allGoals.sort((a, b) => a.pinned == b.pinned ? 0 : (a.pinned ? -1 : 1));
+    if (bytes != null) {
+      final changed = profileImageBytes == null ||
+          profileImageBytes!.length != bytes.length;
+      profileImageBytes = bytes;
+      if (changed) avatarKey = UniqueKey();
+    }
+    if (currentPageIndex == 0 || currentPageIndex == 3) {
+      setState(() {});
+    }
   }
 
   void _runBackgroundSync() {
@@ -1123,7 +1126,9 @@ class _HomepageState extends State<Homepage> with WidgetsBindingObserver {
               return SizedBox(height: panelHeight + 16 + bottomInset);
             },
           ),
-          body: [
+          body: _LazyIndexedStack(
+            index: currentPageIndex.clamp(0, 3),
+            children: [
                 RefreshIndicator(
                   onRefresh: loadUser,
                   child: Column(
@@ -1315,7 +1320,7 @@ class _HomepageState extends State<Homepage> with WidgetsBindingObserver {
                                                     );
                                                   }
                                                   if (selected == 'share') {
-                                                    await Share.share(
+                                                    await shareWaveText(
                                                       '${S.of(context).sg} ${goal.name}\n'
                                                       '${S.of(context).sp} ${(goal.progress * 100).toStringAsFixed(0)}%\n'
                                                       '${S.of(context).sd} ${goal.date}',
@@ -1731,7 +1736,7 @@ class _HomepageState extends State<Homepage> with WidgetsBindingObserver {
                                                     );
                                                   }
                                                   if (selected == 'share') {
-                                                    await Share.share(
+                                                    await shareWaveText(
                                                       '${S.of(context).smg} ${moneyGoal.currency}${formatAmount(moneyGoal.targetAmount)}\n'
                                                       '${S.of(context).sumg} ${moneyGoal.currency}${formatAmount(moneyGoal.currentAmount)}\n'
                                                       '${S.of(context).sp} ${(moneyGoal.progress * 100).toStringAsFixed(0)}%\n'
@@ -2603,7 +2608,8 @@ class _HomepageState extends State<Homepage> with WidgetsBindingObserver {
                     ),
                   ],
                 ),
-          ][currentPageIndex],
+            ],
+          ),
         ),
 
         Positioned(
@@ -2636,7 +2642,9 @@ class _HomepageState extends State<Homepage> with WidgetsBindingObserver {
                       }
 
                       setState(() => currentPageIndex = navIndex);
-                      unawaited(_reloadGoalsFromLocal());
+                      if (navIndex == 0 || navIndex == 3) {
+                        unawaited(_reloadGoalsFromLocal());
+                      }
                     },
                     items: [
                       LiquidGlassItem(
@@ -2746,6 +2754,53 @@ class _HomepageState extends State<Homepage> with WidgetsBindingObserver {
           ),
         );
       },
+    );
+  }
+}
+
+class _LazyIndexedStack extends StatefulWidget {
+  final int index;
+  final List<Widget> children;
+
+  const _LazyIndexedStack({
+    required this.index,
+    required this.children,
+  });
+
+  @override
+  State<_LazyIndexedStack> createState() => _LazyIndexedStackState();
+}
+
+class _LazyIndexedStackState extends State<_LazyIndexedStack> {
+  final Set<int> _opened = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _opened.add(widget.index);
+  }
+
+  @override
+  void didUpdateWidget(covariant _LazyIndexedStack oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _opened.add(widget.index);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IndexedStack(
+      index: widget.index,
+      children: [
+        for (var i = 0; i < widget.children.length; i++)
+          TickerMode(
+            enabled: i == widget.index,
+            child: RepaintBoundary(
+              child: _opened.contains(i)
+                  ? widget.children[i]
+                  : const SizedBox.shrink(),
+            ),
+          ),
+      ],
     );
   }
 }

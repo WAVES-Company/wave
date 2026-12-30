@@ -7,6 +7,7 @@ class GoalModel {
   final String date;
   final double progress;
   final bool pinned;
+  final DateTime updatedAt;
 
   GoalModel({
     String? id,
@@ -15,7 +16,9 @@ class GoalModel {
     required this.date,
     this.progress = 0.0,
     this.pinned = false,
-  }) : id = id ?? const Uuid().v4();
+    DateTime? updatedAt,
+  })  : id = id ?? const Uuid().v4(),
+        updatedAt = updatedAt ?? DateTime.now();
 
   Map<String, dynamic> toJson() {
     return {
@@ -25,6 +28,7 @@ class GoalModel {
       'date': date,
       'progress': progress,
       'pinned': pinned,
+      'updatedAt': updatedAt.toIso8601String(),
     };
   }
 
@@ -49,6 +53,8 @@ class GoalModel {
       date: (json['date'] ?? '').toString(),
       progress: (json['progress'] as num?)?.toDouble() ?? 0.0,
       pinned: json['pinned'] == true || json['pinned'] == 'true',
+      updatedAt: DateTime.tryParse(json['updatedAt']?.toString() ?? '') ??
+          DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
     );
   }
 
@@ -59,6 +65,7 @@ class GoalModel {
     String? date,
     double? progress,
     bool? pinned,
+    DateTime? updatedAt,
   }) {
     return GoalModel(
       id: id ?? this.id,
@@ -67,6 +74,7 @@ class GoalModel {
       date: date ?? this.date,
       progress: progress ?? this.progress,
       pinned: pinned ?? this.pinned,
+      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 }

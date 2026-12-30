@@ -1,6 +1,6 @@
 import 'dart:io' show Platform;
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:wave/services/web_notifications.dart';
 import 'package:flutter/material.dart';
 import 'package:wave/generated/l10n.dart';
@@ -36,12 +36,16 @@ Future<void> initNotifications() async {
     iOS: iosSettings,
     linux: linuxSettings,
   );
-  await flutterLocalNotificationsPlugin.initialize(initSettings);
+  try {
+    await flutterLocalNotificationsPlugin.initialize(initSettings);
+  } catch (e) {
+    debugPrint('initNotifications skipped: $e');
+  }
 }
 
 Future<bool> checkNotificationPermission() async {
   if (kIsWeb) return webNotificationsGranted();
-  if (Platform.isLinux) return true;
+  if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) return true;
   if (Platform.isAndroid) {
     final status = await Permission.notification.status;
     return status.isGranted;
@@ -66,7 +70,7 @@ Future<bool> checkNotificationPermission() async {
 
 Future<bool> requestNotificationPermission() async {
   if (kIsWeb) return webRequestNotificationPermission();
-  if (Platform.isLinux) return true;
+  if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) return true;
   if (Platform.isAndroid) {
     final status = await Permission.notification.request();
     return status.isGranted;

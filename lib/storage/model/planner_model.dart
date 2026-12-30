@@ -13,6 +13,7 @@ class PlannerTask {
   TimeOfDay time;
   Importance? importance;
   bool completed;
+  DateTime updatedAt;
 
   PlannerTask({
     required this.id,
@@ -21,7 +22,8 @@ class PlannerTask {
     required this.time,
     this.importance,
     this.completed = false,
-  });
+    DateTime? updatedAt,
+  }) : updatedAt = updatedAt ?? DateTime.now();
 
   Map<String, dynamic> toJson() {
     return {
@@ -32,6 +34,7 @@ class PlannerTask {
       'minute': time.minute,
       'importance': importance?.name,
       'completed': completed,
+      'updatedAt': updatedAt.toIso8601String(),
     };
   }
 
@@ -52,6 +55,8 @@ class PlannerTask {
               (e) => e.name == json['importance'],
             ),
       completed: json['completed'] ?? false,
+      updatedAt: DateTime.tryParse(json['updatedAt']?.toString() ?? '') ??
+          DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
     );
   }
 
@@ -62,6 +67,7 @@ class PlannerTask {
     TimeOfDay? time,
     Importance? importance,
     bool? completed,
+    DateTime? updatedAt,
   }) {
     return PlannerTask(
       id: id ?? this.id,
@@ -70,6 +76,7 @@ class PlannerTask {
       time: time ?? this.time,
       importance: importance ?? this.importance,
       completed: completed ?? this.completed,
+      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 }

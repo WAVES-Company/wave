@@ -8,14 +8,20 @@ class About extends StatelessWidget {
   const About({super.key});
 
   Future<String> getVersion(BuildContext context) async {
-    final info = await PackageInfo.fromPlatform();
-    return S.of(context).ver(info.version);
+    try {
+      final info = await PackageInfo.fromPlatform();
+      return S.of(context).ver(info.version);
+    } catch (_) {
+      return S.of(context).ver('3.2.2');
+    }
   }
 
   Future<void> _openLink(String urlString) async {
     final Uri url = Uri.parse(urlString);
-    if (await canLaunchUrl(url)) {
+    try {
       await launchUrl(url, mode: LaunchMode.externalApplication);
+    } catch (e) {
+      debugPrint('launchUrl skipped: $e');
     }
   }
 

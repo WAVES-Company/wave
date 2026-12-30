@@ -31,7 +31,8 @@ Future<bool> deleteServerReminders(Iterable<int> ids) async {
           .from('push_reminders')
           .delete()
           .eq('user_id', uid)
-          .inFilter('reminder_id', part);
+          .inFilter('reminder_id', part)
+          .timeout(const Duration(seconds: 4));
     }
     return true;
   } catch (_) {

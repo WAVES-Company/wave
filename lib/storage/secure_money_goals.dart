@@ -11,7 +11,8 @@ class SecureMoneyGoalsStorageService {
   static const String moneyGoalsKey = SecureKeys.mgoals;
 
   static Future<void> saveGoal(MoneyGoalModel goal) async {
-    await saveGoalLocally(goal);
+    await DataSyncService.unmarkDeleted(goal.id);
+    await saveGoalLocally(goal.copyWith(updatedAt: DateTime.now()));
     LocalDataBus.notifyMoneyGoals();
     DataSyncService.scheduleSendAllDataToServer();
   }
@@ -40,9 +41,10 @@ class SecureMoneyGoalsStorageService {
 
   static Future<void> updateGoal(MoneyGoalModel updatedGoal) async {
     final goals = await getGoals();
-    final index = goals.indexWhere((g) => g.id == updatedGoal.id);
+    final stamped = updatedGoal.copyWith(updatedAt: DateTime.now());
+    final index = goals.indexWhere((g) => g.id == stamped.id);
     if (index != -1) {
-      goals[index] = updatedGoal;
+      goals[index] = stamped;
       await _storage.write(key: moneyGoalsKey, value: jsonEncode(goals.map((g) => jsonEncode(g.toJson())).toList()));
       LocalDataBus.notifyMoneyGoals();
       DataSyncService.scheduleSendAllDataToServer();

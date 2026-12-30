@@ -33,16 +33,18 @@ class SecurePlannerStorageService {
   static Future<void> saveTask(
     PlannerTask task,
   ) async {
+    await DataSyncService.unmarkDeleted(task.id);
     final tasks = await getTasks();
+    final stamped = task.copyWith(updatedAt: DateTime.now());
 
     final index = tasks.indexWhere(
-      (t) => t.id == task.id,
+      (t) => t.id == stamped.id,
     );
 
     if (index != -1) {
-      tasks[index] = task;
+      tasks[index] = stamped;
     } else {
-      tasks.add(task);
+      tasks.add(stamped);
     }
 
     await _save(tasks);
@@ -52,16 +54,17 @@ class SecurePlannerStorageService {
     PlannerTask task,
   ) async {
     final tasks = await getTasks();
+    final stamped = task.copyWith(updatedAt: DateTime.now());
 
     final index = tasks.indexWhere(
-      (t) => t.id == task.id,
+      (t) => t.id == stamped.id,
     );
 
     if (index == -1) {
-      return;
+      tasks.add(stamped);
+    } else {
+      tasks[index] = stamped;
     }
-
-    tasks[index] = task;
 
     await _save(tasks);
   }
@@ -69,6 +72,7 @@ class SecurePlannerStorageService {
   static Future<void> deleteTask(
     String id,
   ) async {
+    await DataSyncService.markDeleted(id);
     final tasks = await getTasks();
 
     tasks.removeWhere(

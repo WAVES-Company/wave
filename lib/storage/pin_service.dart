@@ -1,8 +1,8 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:local_auth/local_auth.dart';
-import 'package:local_auth_android/local_auth_android.dart';
 import 'package:wave/generated/l10n.dart';
+import 'package:wave/platform/os.dart';
 import 'package:wave/services/web_biometrics.dart';
 import 'package:wave/storage/secure_key.dart';
 
@@ -104,14 +104,7 @@ class PinService {
       if (!canCheck && !supported) return false;
       return await _localAuth.authenticate(
         localizedReason: S.current.pdtlic,
-        biometricOnly: true,
-        persistAcrossBackgrounding: true,
-        authMessages: [
-          AndroidAuthMessages(
-            cancelButton: S.current.ot,
-            signInTitle: S.current.pdtlic,
-          ),
-        ],
+        biometricOnly: !waveIsDesktop,
       );
     } catch (_) {
       return false;

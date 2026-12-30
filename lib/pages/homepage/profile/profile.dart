@@ -1,4 +1,5 @@
-import 'dart:io' show File;
+import 'dart:async';
+import 'dart:io' show File, Platform;
 import 'dart:typed_data';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -10,8 +11,8 @@ import 'package:wave/pages/homepage/goals/regulargoal/regulargoalPage.dart' show
 import 'package:wave/services/data_sync_service.dart';
 import 'package:wave/services/device_service.dart';
 import 'package:wave/storage/secure.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:image_cropper/image_cropper.dart';
+import 'package:wave/platform/os.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:encrypt/encrypt.dart' as enc;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -198,32 +199,39 @@ class _ProfilePageState extends State<ProfilePage> {
     setState(() => isPickingImage = true);
 
     try {
-      final picker = ImagePicker();
-      final pickedFile = await picker.pickImage(
-        source: ImageSource.gallery,
-        imageQuality: 85,
-        maxWidth: 1024,
-        maxHeight: 1024,
-      );
-
-      if (pickedFile == null) {
+      final picked = await pickWaveImage();
+      if (picked == null) {
         return;
       }
 
-      if (kIsWeb) {
-        final bytes = await pickedFile.readAsBytes();
-        await SecureStorageService.saveAvatarBytes(bytes);
-        await _uploadAvatarBytesForWeb(bytes);
+      final canCrop = !kIsWeb &&
+          (Platform.isAndroid || Platform.isIOS) &&
+          (picked.path != null && picked.path!.isNotEmpty);
+      if (!canCrop) {
+        final bytes = picked.bytes;
+        File? saved;
+        if (!kIsWeb && picked.path != null && picked.path!.isNotEmpty) {
+          saved = await SecureStorageService.saveLocalAvatar(picked.path!);
+        }
+        saved ??= await SecureStorageService.saveAvatarFromBytes(bytes);
+        if (saved != null) {
+          unawaited(DataSyncService.uploadAvatar(saved));
+        } else if (kIsWeb) {
+          unawaited(_uploadAvatarBytesForWeb(bytes));
+        }
         if (!mounted) return;
+        if (saved != null) {
+          await FileImage(saved).evict();
+        }
         setState(() {
           avatarBytes = bytes;
-          profileImage = null;
+          profileImage = saved;
         });
         return;
       }
 
       final croppedFile = await ImageCropper().cropImage(
-        sourcePath: pickedFile.path,
+        sourcePath: picked.path!,
         compressQuality: 90,
         aspectRatio: const CropAspectRatio(ratioX: 1, ratioY: 1),
         uiSettings: [
@@ -303,7 +311,7 @@ class _ProfilePageState extends State<ProfilePage> {
               child: Column(
                 children: [
                   Container(
-                    key: ValueKey(profileImage != null ? profileImage!.lengthSync() : (avatarBytes?.length ?? 0)),
+                    key: ValueKey(avatarBytes?.length ?? profileImage?.path ?? 0),
                     width: 200,
                     height: 200,
                     decoration: inset.BoxDecoration(

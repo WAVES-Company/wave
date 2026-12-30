@@ -39,11 +39,11 @@ class DataSyncService {
   static Timer? _statsUploadDebounce;
 
   static void scheduleSendAllDataToServer({
-    Duration delay = const Duration(milliseconds: 2500),
+    Duration delay = const Duration(milliseconds: 800),
   }) {
     _sendAllDebounce?.cancel();
     _sendAllDebounce = Timer(delay, () {
-      unawaited(sendAllDataToServer());
+      unawaited(syncUpThenDown());
     });
   }
   static void scheduleUploadStatistics({
@@ -54,22 +54,87 @@ class DataSyncService {
       unawaited(uploadStatistics());
     });
   }
-  static Future<Set<String>> _getTombstones() async {
+  static const _tombstoneTtl = Duration(days: 45);
+
+  static Future<Map<String, String>> _getTombstoneMap() async {
     final raw = await _tombstoneStorage.read(key: 'deleted_items_tombstones');
     if (raw == null || raw.isEmpty) return {};
-    return Set<String>.from(jsonDecode(raw));
+    final decoded = jsonDecode(raw);
+    if (decoded is List) {
+      final now = DateTime.now().toUtc().toIso8601String();
+      return {
+        for (final id in decoded)
+          if (id != null && id.toString().isNotEmpty) id.toString(): now,
+      };
+    }
+    if (decoded is Map) {
+      return decoded.map((k, v) => MapEntry(k.toString(), v.toString()));
+    }
+    return {};
+  }
+
+  static Future<void> _writeTombstoneMap(Map<String, String> map) async {
+    await _tombstoneStorage.write(
+      key: 'deleted_items_tombstones',
+      value: jsonEncode(map),
+    );
+  }
+
+  static Future<void> _pruneTombstones() async {
+    final map = await _getTombstoneMap();
+    if (map.isEmpty) return;
+    final cutoff = DateTime.now().toUtc().subtract(_tombstoneTtl);
+    final kept = <String, String>{};
+    map.forEach((id, ts) {
+      final when = DateTime.tryParse(ts)?.toUtc();
+      if (when == null || !when.isBefore(cutoff)) {
+        kept[id] = ts;
+      }
+    });
+    if (kept.length != map.length) {
+      await _writeTombstoneMap(kept);
+    }
+  }
+
+  static Future<Set<String>> _getTombstones() async {
+    await _pruneTombstones();
+    return (await _getTombstoneMap()).keys.toSet();
   }
 
   static Future<void> _addTombstone(String id) async {
-    final tombstones = await _getTombstones();
-    tombstones.add(id);
-    await _tombstoneStorage.write(key: 'deleted_items_tombstones', value: jsonEncode(tombstones.toList()));
+    if (id.isEmpty) return;
+    final tombstones = await _getTombstoneMap();
+    tombstones[id] = DateTime.now().toUtc().toIso8601String();
+    await _writeTombstoneMap(tombstones);
+  }
+
+  static Future<void> markDeleted(String id) async {
+    await _addTombstone(id);
+  }
+
+  static Future<void> unmarkDeleted(String id) async {
+    await _removeTombstone(id);
+  }
+
+  static Future<void> _mergeRemoteTombstones(Iterable<String> ids) async {
+    final incoming = ids.where((id) => id.isNotEmpty).toSet();
+    if (incoming.isEmpty) return;
+    final tombstones = await _getTombstoneMap();
+    final now = DateTime.now().toUtc().toIso8601String();
+    var changed = false;
+    for (final id in incoming) {
+      if (!tombstones.containsKey(id)) {
+        tombstones[id] = now;
+        changed = true;
+      }
+    }
+    if (changed) await _writeTombstoneMap(tombstones);
   }
 
   static Future<void> _removeTombstone(String id) async {
-    final tombstones = await _getTombstones();
-    tombstones.remove(id);
-    await _tombstoneStorage.write(key: 'deleted_items_tombstones', value: jsonEncode(tombstones.toList()));
+    final tombstones = await _getTombstoneMap();
+    if (tombstones.remove(id) == null) return;
+    await _writeTombstoneMap(tombstones);
   }
 
   static const _syncedGoalsKey = 'synced_goal_ids';
@@ -94,12 +159,16 @@ class DataSyncService {
   }
 
   static Future<bool> _hasInternet() async {
-    if (kIsWeb) return true;
     try {
-      final result = await InternetAddress.lookup('google.com');
-      return result.isNotEmpty && result[0].rawAddress.isNotEmpty;
+      final results = await Connectivity()
+          .checkConnectivity()
+          .timeout(const Duration(seconds: 2));
+      if (results.every((result) => result == ConnectivityResult.none)) {
+        return false;
+      }
+      return true;
     } catch (_) {
-      return false;
+      return true;
     }
   }
 
@@ -123,6 +192,180 @@ class DataSyncService {
   }
 
   static String _joinIvBundle(Iterable<String> ivs) => ivs.join('|');
+
+  static DateTime _parseUpdatedAt(dynamic value) {
+    return DateTime.tryParse(value?.toString() ?? '') ??
+        DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+  }
+
+  static String _encodeGoalTasksBundle(GoalModel goal, List<Map<String, dynamic>> tasksJson) {
+    return jsonEncode({
+      'v': 2,
+      'updatedAt': goal.updatedAt.toIso8601String(),
+      'tasks': tasksJson,
+    });
+  }
+
+  static ({DateTime updatedAt, List? tasks}) _decodeGoalTasksBundle(dynamic decoded) {
+    if (decoded is List) {
+      return (updatedAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true), tasks: decoded);
+    }
+    if (decoded is Map) {
+      return (
+        updatedAt: _parseUpdatedAt(decoded['updatedAt']),
+        tasks: decoded['tasks'] as List?,
+      );
+    }
+    return (updatedAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true), tasks: null);
+  }
+
+  static String _encodeMoneyHistoryBundle(MoneyGoalModel goal, List<Map<String, dynamic>> historyJson) {
+    return jsonEncode({
+      'v': 2,
+      'updatedAt': goal.updatedAt.toIso8601String(),
+      'history': historyJson,
+    });
+  }
+
+  static ({DateTime updatedAt, List? history}) _decodeMoneyHistoryBundle(dynamic decoded) {
+    if (decoded is List) {
+      return (updatedAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true), history: decoded);
+    }
+    if (decoded is Map) {
+      return (
+        updatedAt: _parseUpdatedAt(decoded['updatedAt']),
+        history: decoded['history'] as List?,
+      );
+    }
+    return (updatedAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true), history: null);
+  }
+
+  static String _encodePlannerBundle(List<PlannerTask> tasks, Set<String> tombstones) {
+    return jsonEncode({
+      'v': 2,
+      'tasks': tasks.map((t) => t.toJson()).toList(),
+      'tombstones': tombstones.toList(),
+    });
+  }
+
+  static ({List<PlannerTask> tasks, Set<String> tombstones}) _decodePlannerBundle(String raw) {
+    final decoded = jsonDecode(raw);
+    if (decoded is List) {
+      return (
+        tasks: _parsePlannerList(decoded),
+        tombstones: <String>{},
+      );
+    }
+    if (decoded is Map) {
+      return (
+        tasks: _parsePlannerList(decoded['tasks'] as List? ?? const []),
+        tombstones: {
+          for (final id in (decoded['tombstones'] as List? ?? const []))
+            if (id != null && id.toString().isNotEmpty) id.toString(),
+        },
+      );
+    }
+    return (tasks: <PlannerTask>[], tombstones: <String>{});
+  }
+
+  static List<PlannerTask> _parsePlannerList(List decoded) {
+    final tasks = <PlannerTask>[];
+    for (final e in decoded) {
+      try {
+        tasks.add(PlannerTask.fromJson(Map<String, dynamic>.from(e as Map)));
+      } catch (_) {}
+    }
+    return tasks;
+  }
+
+  static List<TaskModel> _mergeTasks(List<TaskModel> local, List<TaskModel> remote, Set<String> tombstones) {
+    final merged = <String, TaskModel>{};
+    for (final task in remote) {
+      if (tombstones.contains(task.id)) continue;
+      merged[task.id] = task;
+    }
+    for (final task in local) {
+      if (tombstones.contains(task.id)) continue;
+      final other = merged[task.id];
+      if (other == null) {
+        merged[task.id] = task;
+        continue;
+      }
+      if (task.updatedAt.isAfter(other.updatedAt)) {
+        merged[task.id] = task;
+      } else if (task.updatedAt.isAtSameMomentAs(other.updatedAt) &&
+          task.isCompleted &&
+          !other.isCompleted) {
+        merged[task.id] = task;
+      }
+    }
+    return merged.values.toList();
+  }
+
+  static List<PlannerTask> _mergePlannerTasks(
+    List<PlannerTask> local,
+    List<PlannerTask> remote,
+    Set<String> tombstones,
+  ) {
+    final merged = <String, PlannerTask>{};
+    for (final task in remote) {
+      if (tombstones.contains(task.id)) continue;
+      merged[task.id] = task;
+    }
+    for (final task in local) {
+      if (tombstones.contains(task.id)) continue;
+      final other = merged[task.id];
+      if (other == null) {
+        merged[task.id] = task;
+        continue;
+      }
+      if (task.updatedAt.isAfter(other.updatedAt)) {
+        merged[task.id] = task;
+      } else if (task.updatedAt.isAtSameMomentAs(other.updatedAt) &&
+          task.completed &&
+          !other.completed) {
+        merged[task.id] = task;
+      }
+    }
+    return merged.values.toList();
+  }
+
+  static GoalModel _newerGoal(GoalModel local, GoalModel remote) {
+    if (local.updatedAt.isAfter(remote.updatedAt)) return local;
+    if (remote.updatedAt.isAfter(local.updatedAt)) return remote;
+    return local.progress >= remote.progress ? local : remote;
+  }
+
+  static MoneyGoalModel _newerMoneyGoal(MoneyGoalModel local, MoneyGoalModel remote) {
+    if (local.updatedAt.isAfter(remote.updatedAt)) return local;
+    if (remote.updatedAt.isAfter(local.updatedAt)) return remote;
+    return local.currentAmount >= remote.currentAmount ? local : remote;
+  }
+
+  static Future<void> _flushTombstoneDeletes() async {
+    final user = _supabase.auth.currentUser;
+    if (user == null) return;
+    final tombstones = await _getTombstones();
+    if (tombstones.isEmpty) return;
+    final syncedGoals = await _getSyncedGoalIds();
+    final goalIds = tombstones.where(syncedGoals.contains).toList();
+    for (final id in goalIds) {
+      try {
+        await _supabase
+            .from('regular_goals')
+            .delete()
+            .eq('id', id)
+            .timeout(const Duration(seconds: 8));
+      } catch (_) {}
+      try {
+        await _supabase
+            .from('money_goals')
+            .delete()
+            .eq('id', id)
+            .timeout(const Duration(seconds: 8));
+      } catch (_) {}
+    }
+  }
   static Future<void> syncUpThenDown() async {
     if (isSyncing.value) {
       _syncQueued = true;
@@ -138,8 +381,11 @@ class DataSyncService {
     try {
       do {
         _syncQueued = false;
-        await _sendAllDataToServerUnlocked();
-        await _downloadAllDataFromServerUnlocked();
+        final downloaded = await _downloadAllDataFromServerUnlocked();
+        if (downloaded) {
+          await _sendAllDataToServerUnlocked();
+          await _flushTombstoneDeletes();
+        }
       } while (_syncQueued);
     } catch (e) {
       print('Error in syncUpThenDown: $e');
@@ -198,7 +444,7 @@ class DataSyncService {
           ),
           callback: (payload) async {
             if (!isSyncing.value && await CryptoEngine.initLocalKey()) {
-              await downloadAllDataFromServer();
+              await syncUpThenDown();
             } else {
               _syncQueued = true;
             }
@@ -279,13 +525,8 @@ class DataSyncService {
         continue;
       }
       final serverTasks = await SecureGoalsStorageService.getGoalTasks(g.id);
-      final merged = <String, TaskModel>{
-        for (final t in serverTasks) t.id: t,
-      };
-      for (final t in localTasks) {
-        merged.putIfAbsent(t.id, () => t);
-      }
-      await SecureGoalsStorageService.replaceGoalTasks(g.id, merged.values.toList());
+      final merged = _mergeTasks(localTasks, serverTasks, {});
+      await SecureGoalsStorageService.replaceGoalTasks(g.id, merged);
     }
 
     final serverMoney = await SecureMoneyGoalsStorageService.getGoals();
@@ -320,13 +561,9 @@ class DataSyncService {
     }
 
     final serverPlanner = await SecurePlannerStorageService.getTasks();
-    final plannerMerged = <String, PlannerTask>{
-      for (final t in serverPlanner) t.id: t,
-    };
-    for (final t in snap.planner) {
-      plannerMerged.putIfAbsent(t.id, () => t);
-    }
-    await SecurePlannerStorageService.replaceAllTasks(plannerMerged.values.toList());
+    await SecurePlannerStorageService.replaceAllTasks(
+      _mergePlannerTasks(snap.planner, serverPlanner, {}),
+    );
 
     await SecureAiStorageService.mergeServerSessions(snap.aiSessions);
 
@@ -344,11 +581,7 @@ class DataSyncService {
   }
 
   static Future<void> deleteSubTaskFromGoal(GoalModel goal, String taskId) async {
-    await _addTombstone(taskId);
-    final tasks = await SecureGoalsStorageService.getGoalTasks(goal.id);
-    tasks.removeWhere((t) => t.id == taskId);
-    await SecureGoalsStorageService.replaceGoalTasks(goal.id, tasks);
-    await uploadSingleRegularGoal(goal);
+    await SecureGoalsStorageService.deleteGoalTask(goal.id, taskId);
   }
 
   static Future<void> moveGoalTask({
@@ -358,148 +591,23 @@ class DataSyncService {
   }) async {
     if (fromGoalId == toGoalId) {
       await SecureGoalsStorageService.updateGoalTask(toGoalId, task);
-      final goals = await SecureGoalsStorageService.getGoals();
-      final g = goals.where((e) => e.id == toGoalId);
-      if (g.isNotEmpty) await uploadSingleRegularGoal(g.first);
       return;
     }
 
     await SecureGoalsStorageService.deleteGoalTask(fromGoalId, task.id);
     await SecureGoalsStorageService.saveGoalTask(toGoalId, task);
-
-    final goals = await SecureGoalsStorageService.getGoals();
-    GoalModel? from;
-    GoalModel? to;
-    for (final g in goals) {
-      if (g.id == fromGoalId) from = g;
-      if (g.id == toGoalId) to = g;
-    }
-    if (from != null) await uploadSingleRegularGoal(from);
-    if (to != null) await uploadSingleRegularGoal(to);
   }
 
   static Future<void> deletePlannerTask(String taskId) async {
-    await _addTombstone(taskId);
-    final tasks = await SecurePlannerStorageService.getTasks();
-    tasks.removeWhere((t) => t.id == taskId);
-    await SecurePlannerStorageService.replaceAllTasks(tasks);
-    await sendAllDataToServer();
+    await SecurePlannerStorageService.deleteTask(taskId);
   }
 
   static Future<void> uploadSingleRegularGoal(GoalModel goal) async {
-    final tombstones = await _getTombstones();
-    if (tombstones.contains(goal.id)) return;
-
-    if (!await _hasInternet()) return;
-    final user = _supabase.auth.currentUser;
-    if (user == null) return;
-
-    try {
-      final localUsername = await SecureStorageService.getMail() ?? '';
-      final tasks = await SecureGoalsStorageService.getGoalTasks(goal.id);
-      final filteredTasks = tasks.where((t) => !tombstones.contains(t.id)).toList();
-      final tasksJson = filteredTasks.map((t) => t.toJson()).toList();
-      final tasksRawString = jsonEncode(tasksJson);
-
-      final enc = await CryptoEngine.encryptMany([
-        goal.name,
-        tasksRawString,
-        goal.emoji,
-        goal.date,
-        goal.progress.toString(),
-        goal.pinned.toString(),
-      ]);
-      final encName = enc[0];
-      final encTasks = enc[1];
-      final encEmoji = enc[2];
-      final encDate = enc[3];
-      final encProgress = enc[4];
-      final encPinned = enc[5];
-
-      final goalMap = goal.toSupabaseJson(user.id, localUsername);
-      
-      goalMap['name'] = encName['ciphertext'];
-      goalMap['tasks'] = encTasks['ciphertext'];
-      goalMap['emoji'] = encEmoji['ciphertext'];
-      goalMap['date'] = encDate['ciphertext'];
-      goalMap['progress'] = encProgress['ciphertext'];
-      goalMap['pinned'] = encPinned['ciphertext'];
-      
-      goalMap['iv'] = _joinIvBundle([
-        encName['iv']!,
-        encTasks['iv']!,
-        encEmoji['iv']!,
-        encDate['iv']!,
-        encProgress['iv']!,
-        encPinned['iv']!,
-      ]);
-      goalMap['updated_at'] = DateTime.now().toIso8601String();
-
-      await _supabase.from('regular_goals').upsert(goalMap);
-      await _markGoalsSynced([goal.id]);
-      print('goal uploaded successfully.');
-    } catch (e) {
-      print('Error occurred while uploading goal: $e');
-    }
+    await syncUpThenDown();
   }
 
   static Future<void> uploadSingleMoneyGoal(MoneyGoalModel mGoal) async {
-    final tombstones = await _getTombstones();
-    if (tombstones.contains(mGoal.id)) return;
-
-    if (!await _hasInternet()) return;
-    final user = _supabase.auth.currentUser;
-    if (user == null) return;
-
-    try {
-      final localUsername = await SecureStorageService.getMail() ?? '';
-      final history = await SecureMoneyGoalsStorageService.getHistory(mGoal.id);
-      final historyJson = history.map((e) => e.toJson()).toList();
-      final historyRawString = jsonEncode(historyJson);
-
-      final enc = await CryptoEngine.encryptMany([
-        mGoal.currentAmount.toString(),
-        mGoal.targetAmount.toString(),
-        mGoal.progress.toString(),
-        historyRawString,
-        mGoal.currency,
-        mGoal.targetDate,
-        mGoal.pinned.toString(),
-      ]);
-      final encCurrent = enc[0];
-      final encTarget = enc[1];
-      final encProgress = enc[2];
-      final encHistory = enc[3];
-      final encCurrency = enc[4];
-      final encTargetDate = enc[5];
-      final encPinned = enc[6];
-
-      final mGoalMap = mGoal.toSupabaseJson(user.id, localUsername, history); 
-      
-      mGoalMap['current_amount'] = encCurrent['ciphertext'];
-      mGoalMap['target_amount'] = encTarget['ciphertext'];
-      mGoalMap['progress'] = encProgress['ciphertext'];
-      mGoalMap['history'] = encHistory['ciphertext'];
-      mGoalMap['currency'] = encCurrency['ciphertext'];
-      mGoalMap['target_date'] = encTargetDate['ciphertext'];
-      mGoalMap['pinned'] = encPinned['ciphertext'];
-      
-      mGoalMap['iv'] = _joinIvBundle([
-        encCurrent['iv']!,
-        encTarget['iv']!,
-        encProgress['iv']!,
-        encHistory['iv']!,
-        encCurrency['iv']!,
-        encTargetDate['iv']!,
-        encPinned['iv']!,
-      ]);
-      mGoalMap['updated_at'] = DateTime.now().toIso8601String();
-
-      await _supabase.from('money_goals').upsert(mGoalMap);
-      await _markGoalsSynced([mGoal.id]);
-    } catch (e) {
-      print('Error occurred while uploading money goal: $e');
-    }
+    await syncUpThenDown();
   }
 
   static Future<bool> setupCryptoForNewUser(String password) async {
@@ -759,22 +867,7 @@ class DataSyncService {
   }
 
   static Future<void> sendAllDataToServer() async {
-    if (isSyncing.value) {
-      _syncQueued = true;
-      return;
-    }
-    if (!await _hasInternet()) return;
-    if (!await CryptoEngine.initLocalKey()) return;
-    isSyncing.value = true;
-    try {
-      await _sendAllDataToServerUnlocked();
-    } finally {
-      isSyncing.value = false;
-      if (_syncQueued) {
-        _syncQueued = false;
-        unawaited(syncUpThenDown());
-      }
-    }
+    await syncUpThenDown();
   }
 
   static Future<void> _syncAiChats(String userId, String username) async {
@@ -837,7 +930,7 @@ class DataSyncService {
         'username': localUsername, 
         'name': '${encryptedNameData['iv']}:${encryptedNameData['ciphertext']}', 
         'updated_at': DateTime.now().toIso8601String(),
-      });
+      }).timeout(const Duration(seconds: 12));
 
       final regularGoals = await SecureGoalsStorageService.getGoals();
       final List<Map<String, dynamic>> regularGoalsData = [];
@@ -848,7 +941,7 @@ class DataSyncService {
         final tasks = await SecureGoalsStorageService.getGoalTasks(goal.id);
         final filteredTasks = tasks.where((t) => !tombstones.contains(t.id)).toList();
         final tasksJson = filteredTasks.map((t) => t.toJson()).toList();
-        final tasksRawString = jsonEncode(tasksJson);
+        final tasksRawString = _encodeGoalTasksBundle(goal, tasksJson);
 
         final enc = await CryptoEngine.encryptMany([
           goal.name,
@@ -888,7 +981,10 @@ class DataSyncService {
       }
 
       if (regularGoalsData.isNotEmpty) {
-        await _supabase.from('regular_goals').upsert(regularGoalsData);
+        await _supabase
+            .from('regular_goals')
+            .upsert(regularGoalsData)
+            .timeout(const Duration(seconds: 20));
         await _markGoalsSynced(regularGoalsData.map((g) => g['id'].toString()));
       }
 
@@ -900,7 +996,7 @@ class DataSyncService {
 
         final history = await SecureMoneyGoalsStorageService.getHistory(mGoal.id);
         final historyJson = history.map((e) => e.toJson()).toList();
-        final historyRawString = jsonEncode(historyJson);
+        final historyRawString = _encodeMoneyHistoryBundle(mGoal, historyJson);
 
         final enc = await CryptoEngine.encryptMany([
           mGoal.currentAmount.toString(),
@@ -944,35 +1040,26 @@ class DataSyncService {
       }
 
       if (moneyGoalsData.isNotEmpty) {
-        await _supabase.from('money_goals').upsert(moneyGoalsData);
+        await _supabase
+            .from('money_goals')
+            .upsert(moneyGoalsData)
+            .timeout(const Duration(seconds: 20));
         await _markGoalsSynced(moneyGoalsData.map((g) => g['id'].toString()));
       }
 
       final plannerTasks = await SecurePlannerStorageService.getTasks();
       final filteredPlannerTasks = plannerTasks.where((t) => !tombstones.contains(t.id)).toList();
+      final encPlannerTasks = await CryptoEngine.encryptString(
+        _encodePlannerBundle(filteredPlannerTasks, tombstones),
+      );
 
-      var skipPlannerUpload = false;
-      if (filteredPlannerTasks.isEmpty) {
-        final remotePlanner = await _supabase
-            .from('planner_data')
-            .select('updated_at')
-            .eq('user_id', user.id)
-            .maybeSingle();
-        skipPlannerUpload = remotePlanner != null;
-      }
-      if (!skipPlannerUpload) {
-        final plannerTasksJson = filteredPlannerTasks.map((t) => t.toJson()).toList();
-        final plannerTasksRawString = jsonEncode(plannerTasksJson);
-        final encPlannerTasks = await CryptoEngine.encryptString(plannerTasksRawString);
-
-        await _supabase.from('planner_data').upsert({
-          'user_id': user.id,
-          'username': localUsername,
-          'tasks': encPlannerTasks['ciphertext'],
-          'iv': encPlannerTasks['iv'],
-          'updated_at': DateTime.now().toIso8601String(),
-        });
-      }
+      await _supabase.from('planner_data').upsert({
+        'user_id': user.id,
+        'username': localUsername,
+        'tasks': encPlannerTasks['ciphertext'],
+        'iv': encPlannerTasks['iv'],
+        'updated_at': DateTime.now().toIso8601String(),
+      }).timeout(const Duration(seconds: 20));
 
       await uploadStatistics();
       await uploadWaveAgentSettings();
@@ -1000,11 +1087,11 @@ class DataSyncService {
     }
   }
 
-  static Future<void> _downloadAllDataFromServerUnlocked() async {
+  static Future<bool> _downloadAllDataFromServerUnlocked() async {
     final user = _supabase.auth.currentUser;
-    if (user == null) return;
+    if (user == null) return false;
 
-    final tombstones = await _getTombstones();
+    var tombstones = await _getTombstones();
 
     try {
       final syncedBeforeRegular = await _getSyncedGoalIds();
@@ -1016,7 +1103,7 @@ class DataSyncService {
         _supabase.from('ai_chats_data').select().eq('user_id', user.id).maybeSingle(),
         SecureGoalsStorageService.getGoals(),
         SecureMoneyGoalsStorageService.getGoals(),
-      ]);
+      ]).timeout(const Duration(seconds: 20));
       final profileResponse = prefetch[0] as Map<String, dynamic>?;
       final regularResponse = (prefetch[1] as List?) ?? const [];
       final moneyResponse = (prefetch[2] as List?) ?? const [];
@@ -1024,6 +1111,25 @@ class DataSyncService {
       final aiResponse = prefetch[4] as Map<String, dynamic>?;
       final localGoals = prefetch[5] as List<GoalModel>;
       final localMoneyGoals = prefetch[6] as List<MoneyGoalModel>;
+      ({List<PlannerTask> tasks, Set<String> tombstones})? remotePlannerBundle;
+
+      if (plannerResponse != null &&
+          plannerResponse['tasks'] != null &&
+          plannerResponse['iv'] != null) {
+        try {
+          final decPlannerRaw = await CryptoEngine.decryptString(
+            plannerResponse['tasks'],
+            plannerResponse['iv'],
+          );
+          if (decPlannerRaw.trim().isNotEmpty) {
+            remotePlannerBundle = _decodePlannerBundle(decPlannerRaw);
+            await _mergeRemoteTombstones(remotePlannerBundle.tombstones);
+            tombstones = await _getTombstones();
+          }
+        } catch (e) {
+          print('Error reading planner tombstones: $e');
+        }
+      }
 
       try {
         if (aiResponse != null &&
@@ -1100,7 +1206,9 @@ class DataSyncService {
                   CryptoEngine.decryptString(item['pinned'] ?? 'false', ivParts[5]),
                 ]);
                 item['name'] = dec[0];
-                savedTasksList = jsonDecode(dec[1]) as List?;
+                final bundle = _decodeGoalTasksBundle(jsonDecode(dec[1]));
+                savedTasksList = bundle.tasks;
+                item['updatedAt'] = bundle.updatedAt.toIso8601String();
                 item['tasks'] = savedTasksList;
                 item['emoji'] = dec[2];
                 item['date'] = dec[3];
@@ -1113,7 +1221,9 @@ class DataSyncService {
                   CryptoEngine.decryptString(item['tasks'], ivParts[1]),
                 ]);
                 item['name'] = dec[0];
-                savedTasksList = jsonDecode(dec[1]) as List?;
+                final bundle = _decodeGoalTasksBundle(jsonDecode(dec[1]));
+                savedTasksList = bundle.tasks;
+                item['updatedAt'] = bundle.updatedAt.toIso8601String();
                 item['tasks'] = savedTasksList;
                 item['emoji'] = '';
                 item['date'] = '';
@@ -1129,13 +1239,21 @@ class DataSyncService {
             }
 
             item['id'] = serverGoalId;
-            final goal = GoalModel.fromJson(item);
+            if ((await _getTombstones()).contains(serverGoalId)) continue;
+            var goal = GoalModel.fromJson(item);
+            final freshLocal = await SecureGoalsStorageService.getGoals();
+            final localMatch = freshLocal.where((g) => g.id == goal.id);
+            if (localMatch.isNotEmpty) {
+              goal = _newerGoal(localMatch.first, goal);
+            }
             await SecureGoalsStorageService.saveGoalLocally(goal);
             if (savedTasksList != null) {
               final List<TaskModel> parsedTasks = [];
               for (var taskJson in savedTasksList) {
                 try {
-                  final task = TaskModel.fromJson(taskJson);
+                  final task = TaskModel.fromJson(
+                    Map<String, dynamic>.from(taskJson as Map),
+                  );
                   if (!tombstones.contains(task.id)) {
                     parsedTasks.add(task);
                   }
@@ -1143,7 +1261,14 @@ class DataSyncService {
                   print('Error parsing TaskModel: $e');
                 }
               }
-              await SecureGoalsStorageService.replaceGoalTasks(goal.id, parsedTasks);
+              final localTasks =
+                  await SecureGoalsStorageService.getGoalTasks(goal.id);
+              final mergedTasks =
+                  _mergeTasks(localTasks, parsedTasks, tombstones);
+              await SecureGoalsStorageService.replaceGoalTasks(
+                goal.id,
+                mergedTasks,
+              );
             }
           } catch (e) {
             print('Error uploading goal $serverGoalId: $e');
@@ -1189,7 +1314,9 @@ class DataSyncService {
                 item['current_amount'] = double.tryParse(dec[0]) ?? 0.0;
                 item['target_amount'] = double.tryParse(dec[1]) ?? 0.0;
                 item['progress'] = double.tryParse(dec[2]) ?? 0.0;
-                fetchedHistoryList = jsonDecode(dec[3]) as List?;
+                final histBundle = _decodeMoneyHistoryBundle(jsonDecode(dec[3]));
+                fetchedHistoryList = histBundle.history;
+                item['updatedAt'] = histBundle.updatedAt.toIso8601String();
                 item['history'] = fetchedHistoryList;
                 item['currency'] = dec[4];
                 item['target_date'] = dec[5];
@@ -1205,7 +1332,9 @@ class DataSyncService {
                 item['current_amount'] = double.tryParse(dec[0]) ?? 0.0;
                 item['target_amount'] = double.tryParse(dec[1]) ?? 0.0;
                 item['progress'] = double.tryParse(dec[2]) ?? 0.0;
-                fetchedHistoryList = jsonDecode(dec[3]) as List?;
+                final histBundle = _decodeMoneyHistoryBundle(jsonDecode(dec[3]));
+                fetchedHistoryList = histBundle.history;
+                item['updatedAt'] = histBundle.updatedAt.toIso8601String();
                 item['history'] = fetchedHistoryList;
                 item['currency'] = '';
                 item['target_date'] = '';
@@ -1220,14 +1349,35 @@ class DataSyncService {
             }
 
             item['id'] = serverMGoalId;
-            final mGoal = MoneyGoalModel.fromJson(item);
+            if ((await _getTombstones()).contains(serverMGoalId)) continue;
+            var mGoal = MoneyGoalModel.fromJson(item);
+            final freshLocal = await SecureMoneyGoalsStorageService.getGoals();
+            final localMatch = freshLocal.where((g) => g.id == mGoal.id);
+            if (localMatch.isNotEmpty) {
+              mGoal = _newerMoneyGoal(localMatch.first, mGoal);
+            }
             await SecureMoneyGoalsStorageService.saveGoalLocally(mGoal);
             if (fetchedHistoryList != null) {
-              final fetchedHistory = fetchedHistoryList.map((e) => MoneyHistoryEntry.fromJson(e)).toList();
-
+              final fetchedHistory = fetchedHistoryList
+                  .map((e) => MoneyHistoryEntry.fromJson(
+                        Map<String, dynamic>.from(e as Map),
+                      ))
+                  .toList();
+              final localHist =
+                  await SecureMoneyGoalsStorageService.getHistory(mGoal.id);
+              String histKey(MoneyHistoryEntry e) =>
+                  '${e.amount}|${e.isAdding}|${e.date.toIso8601String()}|${e.currency}';
+              final mergedHist = <String, MoneyHistoryEntry>{
+                for (final e in fetchedHistory) histKey(e): e,
+                for (final e in localHist) histKey(e): e,
+              };
+              final mergedList = mergedHist.values.toList()
+                ..sort((a, b) => b.date.compareTo(a.date));
               await const FlutterSecureStorage().write(
-                key: 'money_history_${mGoal.id}', 
-                value: jsonEncode(fetchedHistory.map((e) => e.toJson()).toList()),
+                key: 'money_history_${mGoal.id}',
+                value: jsonEncode(
+                  mergedList.take(5).map((e) => e.toJson()).toList(),
+                ),
               );
             }
           } catch (e) {
@@ -1236,28 +1386,19 @@ class DataSyncService {
         }
       }
 
-      if (plannerResponse != null &&
-          plannerResponse['tasks'] != null &&
-          plannerResponse['iv'] != null) {
-        final decPlannerRaw = await CryptoEngine.decryptString(
-          plannerResponse['tasks'],
-          plannerResponse['iv'],
+      tombstones = await _getTombstones();
+      final latestPlanner = await SecurePlannerStorageService.getTasks();
+      if (remotePlannerBundle != null) {
+        final mergedPlanner = _mergePlannerTasks(
+          latestPlanner,
+          remotePlannerBundle.tasks,
+          tombstones,
         );
-
-        if (decPlannerRaw.trim().isNotEmpty) {
-          final List decodedPlannerList = jsonDecode(decPlannerRaw);
-          final List<PlannerTask> restoredTasks = [];
-
-          for (var e in decodedPlannerList) {
-            try {
-              final task = PlannerTask.fromJson(e);
-              if (!tombstones.contains(task.id)) {
-                restoredTasks.add(task);
-              }
-            } catch (_) {}
-          }
-
-          await SecurePlannerStorageService.replaceAllTasks(restoredTasks);
+        await SecurePlannerStorageService.replaceAllTasks(mergedPlanner);
+      } else {
+        final kept = latestPlanner.where((t) => !tombstones.contains(t.id)).toList();
+        if (kept.length != latestPlanner.length) {
+          await SecurePlannerStorageService.replaceAllTasks(kept);
         }
       }
       await downloadStatisticsFromServer();
@@ -1268,12 +1409,14 @@ class DataSyncService {
       LocalDataBus.notifyPlanner();
     } catch (e) {
       print('Error decrypting: $e');
+      return false;
     }
     try {
       await downloadAvatar();
     } catch (e) {
       print('Error uploading avatar: $e');
     }
+    return true;
   }
   static Future<void> deleteRegularGoalFromServer(String goalId) async {
     await _addTombstone(goalId);
@@ -1283,7 +1426,6 @@ class DataSyncService {
       try {
         await _supabase.from('regular_goals').delete().eq('id', goalId);
         await _unmarkGoalSynced(goalId);
-        await _removeTombstone(goalId);
       } catch (e) {
         print('Failed to delete goal from server: $e');
       }
@@ -1298,7 +1440,6 @@ class DataSyncService {
       try {
         await _supabase.from('money_goals').delete().eq('id', goalId);
         await _unmarkGoalSynced(goalId);
-        await _removeTombstone(goalId);
       } catch (e) {
         print('Failed to delete money goal from server: $e');
       }

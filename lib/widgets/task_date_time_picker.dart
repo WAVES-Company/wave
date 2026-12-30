@@ -34,11 +34,13 @@ class _TaskDateTimePickerState extends State<TaskDateTimePicker>
   static const int _slotCount = 288;
 
   late DateTime _firstDate;
+  late DateTime _lastDate;
   late int _dayCount;
   late int _dayIndex;
   late int _minutes;
   bool _hasValue = false;
   bool _expanded = false;
+  bool _calendarMode = false;
 
   late final AnimationController _expand;
   late final AnimationController _dateZoom;
@@ -59,8 +61,8 @@ class _TaskDateTimePickerState extends State<TaskDateTimePicker>
     _firstDate = widget.allowPastDates
         ? today.subtract(const Duration(days: 365))
         : today;
-    final lastDate = today.add(const Duration(days: 365));
-    _dayCount = lastDate.difference(_firstDate).inDays + 1;
+    _lastDate = today.add(const Duration(days: 365));
+    _dayCount = _lastDate.difference(_firstDate).inDays + 1;
 
     final init = DateTime(
       widget.initialDate.year,
@@ -130,6 +132,10 @@ class _TaskDateTimePickerState extends State<TaskDateTimePicker>
     if (commit) _notify();
   }
 
+  void _toggleMode() {
+    setState(() => _calendarMode = !_calendarMode);
+  }
+
   void _onDateDragStart() {
     setState(() => _hasValue = true);
     _dateZoom.forward();
@@ -154,6 +160,15 @@ class _TaskDateTimePickerState extends State<TaskDateTimePicker>
 
   void _onSlotChanged(int s) => setState(() => _minutes = s * _minutesStep);
 
+  void _onCalendarDateSelected(DateTime day) {
+    final index = day.difference(_firstDate).inDays.clamp(0, _dayCount - 1);
+    setState(() {
+      _hasValue = true;
+      _dayIndex = index;
+    });
+    _notify();
+  }
+
   String _two(int n) => n.toString().padLeft(2, '0');
 
   String _dateText(BuildContext context) {
@@ -171,6 +186,7 @@ class _TaskDateTimePickerState extends State<TaskDateTimePicker>
     final lightBg = theme.cardColor.computeLuminance() > 0.5;
     final textColor = lightBg ? const Color(0xFF111111) : Colors.white;
     final muted = textColor.withOpacity(0.4);
+    final primary = theme.colorScheme.primary;
 
     final placeholder = widget.placeholder ?? S.of(context).selectDate;
 
@@ -238,7 +254,8 @@ class _TaskDateTimePickerState extends State<TaskDateTimePicker>
                               child: AnimatedBuilder(
                                 animation: _dateZoom,
                                 builder: (context, _) {
-                                  final z = Curves.easeOutCubic.transform(_dateZoom.value);
+                                  final z = Curves.easeOutCubic
+                                      .transform(_dateZoom.value);
                                   return FittedBox(
                                     fit: BoxFit.scaleDown,
                                     alignment: Alignment.centerLeft,
@@ -256,10 +273,31 @@ class _TaskDateTimePickerState extends State<TaskDateTimePicker>
                                 },
                               ),
                             ),
+                            IconButton(
+                              onPressed: _toggleMode,
+                              tooltip: _calendarMode
+                                  ? 'Wheel'
+                                  : 'Calendar',
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints.tightFor(
+                                width: 36,
+                                height: 36,
+                              ),
+                              icon: Icon(
+                                _calendarMode
+                                    ? Icons.view_week_rounded
+                                    : Icons.calendar_view_month_rounded,
+                                size: 22,
+                                color: textColor.withOpacity(0.7),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
                             AnimatedBuilder(
                               animation: _timeZoom,
                               builder: (context, _) {
-                                final z = Curves.easeOutCubic.transform(_timeZoom.value);
+                                final z = Curves.easeOutCubic
+                                    .transform(_timeZoom.value);
                                 return Text(
                                   _timeText(),
                                   style: TextStyle(
@@ -267,7 +305,9 @@ class _TaskDateTimePickerState extends State<TaskDateTimePicker>
                                     fontWeight: FontWeight.w700,
                                     height: 1,
                                     color: textColor,
-                                    fontFeatures: const [FontFeature.tabularFigures()],
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures()
+                                    ],
                                   ),
                                 );
                               },
@@ -276,23 +316,36 @@ class _TaskDateTimePickerState extends State<TaskDateTimePicker>
                         ),
                       ),
                       const SizedBox(height: 14),
-                      _DayStrip(
-                        count: _dayCount,
-                        initialIndex: _dayIndex,
-                        labelOf: (i) => '${_dateAt(i).day}',
-                        textColor: textColor,
-                        muted: muted,
-                        lightBg: lightBg,
-                        onDragStart: _onDateDragStart,
-                        onIndexChanged: _onDayChanged,
-                        onDragEnd: _onDateDragEnd,
-                      ),
+                      if (_calendarMode)
+                        _MonthCalendar(
+                          selected: _dateAt(_dayIndex),
+                          firstDate: _firstDate,
+                          lastDate: _lastDate,
+                          textColor: textColor,
+                          muted: muted,
+                          primary: primary,
+                          lightBg: lightBg,
+                          onSelected: _onCalendarDateSelected,
+                        )
+                      else
+                        _DayStrip(
+                          key: ValueKey('wheels_$_calendarMode'),
+                          count: _dayCount,
+                          initialIndex: _dayIndex,
+                          labelOf: (i) => '${_dateAt(i).day}',
+                          textColor: textColor,
+                          muted: muted,
+                          lightBg: lightBg,
+                          onDragStart: _onDateDragStart,
+                          onIndexChanged: _onDayChanged,
+                          onDragEnd: _onDateDragEnd,
+                        ),
                       const SizedBox(height: 8),
                       _TimeRuler(
                         slotCount: _slotCount,
                         initialSlot: _minutes ~/ _minutesStep,
                         textColor: textColor,
-                        primary: theme.colorScheme.primary,
+                        primary: primary,
                         onDragStart: _onTimeDragStart,
                         onSlotChanged: _onSlotChanged,
                         onDragEnd: _onTimeDragEnd,
@@ -308,10 +361,233 @@ class _TaskDateTimePickerState extends State<TaskDateTimePicker>
   }
 }
 
-// ---------------- ЛЕНТА ДАТЫ ----------------
+
+(double, Duration) _flingTarget({
+  required double pos,
+  required double velocityPx,
+  required double unitWidth,
+  required double max,
+}) {
+  final projected = pos - velocityPx / (unitWidth * 6.2);
+  final target = projected.roundToDouble().clamp(0.0, max);
+  final distance = (target - pos).abs();
+  final ms = (260 + distance * 48).round().clamp(260, 1100);
+  return (target, Duration(milliseconds: ms));
+}
+
+
+class _MonthCalendar extends StatefulWidget {
+  const _MonthCalendar({
+    required this.selected,
+    required this.firstDate,
+    required this.lastDate,
+    required this.textColor,
+    required this.muted,
+    required this.primary,
+    required this.lightBg,
+    required this.onSelected,
+  });
+
+  final DateTime selected;
+  final DateTime firstDate;
+  final DateTime lastDate;
+  final Color textColor;
+  final Color muted;
+  final Color primary;
+  final bool lightBg;
+  final ValueChanged<DateTime> onSelected;
+
+  @override
+  State<_MonthCalendar> createState() => _MonthCalendarState();
+}
+
+class _MonthCalendarState extends State<_MonthCalendar> {
+  late DateTime _visibleMonth;
+
+  @override
+  void initState() {
+    super.initState();
+    _visibleMonth = DateTime(widget.selected.year, widget.selected.month);
+  }
+
+  @override
+  void didUpdateWidget(covariant _MonthCalendar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selected.year != widget.selected.year ||
+        oldWidget.selected.month != widget.selected.month) {
+      _visibleMonth = DateTime(widget.selected.year, widget.selected.month);
+    }
+  }
+
+  DateTime get _monthStart => DateTime(_visibleMonth.year, _visibleMonth.month);
+
+  bool _sameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  bool _isSelectable(DateTime day) {
+    final d = DateTime(day.year, day.month, day.day);
+    return !d.isBefore(widget.firstDate) && !d.isAfter(widget.lastDate);
+  }
+
+  void _shiftMonth(int delta) {
+    final next = DateTime(_visibleMonth.year, _visibleMonth.month + delta);
+    final minMonth =
+        DateTime(widget.firstDate.year, widget.firstDate.month);
+    final maxMonth = DateTime(widget.lastDate.year, widget.lastDate.month);
+    if (next.isBefore(minMonth) || next.isAfter(maxMonth)) return;
+    setState(() => _visibleMonth = next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final locale = Localizations.localeOf(context).toString();
+    final title = DateFormat.yMMMM(locale).format(_monthStart);
+    final leading = _monthStart.weekday - 1;
+    final daysInMonth =
+        DateTime(_visibleMonth.year, _visibleMonth.month + 1, 0).day;
+    final totalCells = ((leading + daysInMonth + 6) ~/ 7) * 7;
+
+    final weekdayLabels = List.generate(7, (i) {
+      final d = DateTime(2024, 1, 1 + i); 
+      return DateFormat.E(locale).format(d).substring(0, 1).toUpperCase();
+    });
+
+    final minMonth =
+        DateTime(widget.firstDate.year, widget.firstDate.month);
+    final maxMonth = DateTime(widget.lastDate.year, widget.lastDate.month);
+    final canPrev = _monthStart.isAfter(minMonth);
+    final canNext = _monthStart.isBefore(maxMonth);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            IconButton(
+              onPressed: canPrev ? () => _shiftMonth(-1) : null,
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+              icon: Icon(
+                Icons.chevron_left_rounded,
+                color: canPrev ? widget.textColor : widget.muted,
+              ),
+            ),
+            Expanded(
+              child: Text(
+                title,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: widget.textColor,
+                ),
+              ),
+            ),
+            IconButton(
+              onPressed: canNext ? () => _shiftMonth(1) : null,
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+              icon: Icon(
+                Icons.chevron_right_rounded,
+                color: canNext ? widget.textColor : widget.muted,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            for (final label in weekdayLabels)
+              Expanded(
+                child: Center(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: widget.muted,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: totalCells,
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 7,
+            mainAxisSpacing: 2,
+            crossAxisSpacing: 2,
+            childAspectRatio: 1.05,
+          ),
+          itemBuilder: (context, index) {
+            final dayNum = index - leading + 1;
+            if (dayNum < 1 || dayNum > daysInMonth) {
+              return const SizedBox.shrink();
+            }
+            final day = DateTime(
+              _visibleMonth.year,
+              _visibleMonth.month,
+              dayNum,
+            );
+            final selectable = _isSelectable(day);
+            final selected = _sameDay(day, widget.selected);
+            final isToday = _sameDay(day, DateTime.now());
+
+            return Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: selectable
+                    ? () {
+                        HapticFeedback.selectionClick();
+                        widget.onSelected(day);
+                      }
+                    : null,
+                borderRadius: BorderRadius.circular(14),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  curve: Curves.easeOut,
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? widget.primary
+                        : (isToday
+                            ? widget.primary.withOpacity(0.12)
+                            : Colors.transparent),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    '$dayNum',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight:
+                          selected || isToday ? FontWeight.w700 : FontWeight.w500,
+                      color: !selectable
+                          ? widget.muted.withOpacity(0.45)
+                          : selected
+                              ? (widget.lightBg ? Colors.white : Colors.black)
+                              : widget.textColor,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
 
 class _DayStrip extends StatefulWidget {
   const _DayStrip({
+    super.key,
     required this.count,
     required this.initialIndex,
     required this.labelOf,
@@ -375,6 +651,12 @@ class _DayStripState extends State<_DayStrip>
         Curves.easeOutCubic.transform(_snap.value),
       )!;
     });
+    final idx = _pos.round().clamp(0, widget.count - 1);
+    if (idx != _index) {
+      _index = idx;
+      HapticFeedback.selectionClick();
+      widget.onIndexChanged(idx);
+    }
   }
 
   void _start() {
@@ -397,15 +679,18 @@ class _DayStripState extends State<_DayStrip>
 
   void _end(double velocity) {
     final max = (widget.count - 1).toDouble();
-    var target = _pos.roundToDouble();
-    if (velocity.abs() > 700) {
-      target = (target + (velocity > 0 ? -1 : 1)).clamp(0.0, max).toDouble();
-    }
+    final (target, duration) = _flingTarget(
+      pos: _pos,
+      velocityPx: velocity,
+      unitWidth: _w,
+      max: max,
+    );
     _dragging = false;
     _from = _pos;
     _to = target;
     _index = target.round();
     widget.onIndexChanged(_index);
+    _snap.duration = duration;
     _snap.forward(from: 0);
     widget.onDragEnd();
   }
@@ -488,7 +773,6 @@ class _DayStripState extends State<_DayStrip>
   }
 }
 
-// ---------------- ЛЕНТА ВРЕМЕНИ ----------------
 
 class _TimeRuler extends StatefulWidget {
   const _TimeRuler({
@@ -562,6 +846,12 @@ class _TimeRulerState extends State<_TimeRuler>
         Curves.easeOutCubic.transform(_snap.value),
       )!;
     });
+    final s = _pos.round().clamp(0, widget.slotCount - 1);
+    if (s != _slot) {
+      _slot = s;
+      HapticFeedback.selectionClick();
+      widget.onSlotChanged(s);
+    }
   }
 
   void _start() {
@@ -585,15 +875,18 @@ class _TimeRulerState extends State<_TimeRuler>
 
   void _end(double velocity) {
     final max = (widget.slotCount - 1).toDouble();
-    var target = _pos.roundToDouble();
-    if (velocity.abs() > 700) {
-      target = (target + (velocity > 0 ? -1 : 1)).clamp(0.0, max).toDouble();
-    }
+    final (target, duration) = _flingTarget(
+      pos: _pos,
+      velocityPx: velocity,
+      unitWidth: _spacing,
+      max: max,
+    );
     _dragging = false;
     _from = _pos;
     _to = target;
     _slot = target.round();
     widget.onSlotChanged(_slot);
+    _snap.duration = duration;
     _snap.forward(from: 0);
     _zoom.reverse();
     widget.onDragEnd();
@@ -674,7 +967,6 @@ class _TimeTickPainter extends CustomPainter {
       final isHour = minutes % 60 == 0;
       final isHalf = minutes % 30 == 0;
 
-      // Приближение к центру: чем ближе к выбранному, тем крупнее штрих.
       final focus = 1 / (1 + d * d / 6);
       final m = focus * (1 + 0.5 * zoom);
 
@@ -723,3 +1015,5 @@ class _TimeTickPainter extends CustomPainter {
         old.color != color;
   }
 }
+
+// this code was written by WAVES

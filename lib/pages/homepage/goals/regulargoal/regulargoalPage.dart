@@ -5,7 +5,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:share_plus/share_plus.dart';
+import 'package:wave/platform/os.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:wave/generated/l10n.dart';
 import 'package:wave/storage/model/goal_model.dart';
@@ -42,6 +42,7 @@ class TaskModel {
   final Importance? importance;
   final String? emoji;
   final String? goalId;
+  final DateTime updatedAt;
 
   TaskModel({
     String? id,
@@ -52,8 +53,10 @@ class TaskModel {
     this.importance,
     this.emoji,
     this.goalId,
+    DateTime? updatedAt,
   })  : id = id ?? const Uuid().v4(),
-        createdAt = createdAt ?? DateTime.now();
+        createdAt = createdAt ?? DateTime.now(),
+        updatedAt = updatedAt ?? DateTime.now();
 
   Map<String, dynamic> toJson() {
     return {
@@ -65,6 +68,7 @@ class TaskModel {
       'importance': importance?.name,
       'emoji': emoji,
       'goalId': goalId,
+      'updatedAt': updatedAt.toIso8601String(),
     };
   }
 
@@ -87,6 +91,8 @@ class TaskModel {
             ),
       emoji: json['emoji'] as String?,
       goalId: json['goalId'] as String?,
+      updatedAt: DateTime.tryParse(json['updatedAt']?.toString() ?? '') ??
+          DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
     );
   }
 
@@ -99,6 +105,7 @@ class TaskModel {
     Importance? importance,
     String? emoji,
     String? goalId,
+    DateTime? updatedAt,
   }) {
     return TaskModel(
       id: id ?? this.id,
@@ -109,6 +116,7 @@ class TaskModel {
       importance: importance ?? this.importance,
       emoji: emoji ?? this.emoji,
       goalId: goalId ?? this.goalId,
+      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 }
@@ -146,7 +154,11 @@ class TaskNotificationService {
     const linuxInit = LinuxInitializationSettings(defaultActionName: 'Open');
     const initSettings = InitializationSettings(
         android: androidInit, iOS: iosInit, linux: linuxInit);
-    await _notificationsPlugin.initialize(initSettings);
+    try {
+      await _notificationsPlugin.initialize(initSettings);
+    } catch (e) {
+      print('Goal notifications plugin skipped: $e');
+    }
 
     if (Platform.isAndroid) {
       final notifStatus = await Permission.notification.request();
@@ -327,45 +339,77 @@ class TaskNotificationService {
         NotificationDetails(android: androidDetails, iOS: iosDetails);
 
     _linuxTimers.remove(reminderId(taskId))?.cancel();
-    await _notificationsPlugin.cancel(reminderId(taskId));
+    try {
+      await _notificationsPlugin.cancel(reminderId(taskId));
+    } catch (_) {}
 
-    if (!kIsWeb && Platform.isLinux) {
-      final id = reminderId(taskId);
-      _linuxTimers.remove(id)?.cancel();
-      final delay = reminderTime.difference(DateTime.now());
-      if (delay.isNegative) return;
-      _linuxTimers[id] = Timer(delay, () {
-        _linuxTimers.remove(id);
-        _notificationsPlugin
-            .show(id, S.current.napozad, notificationBody, details,
-                payload: taskId)
-            .catchError((e) => print('Linux notification error: $e'));
-      });
-      print('Notification TIMER set (Linux): "$taskTitle" on $reminderTime');
+    if (!kIsWeb && (Platform.isLinux || Platform.isWindows)) {
+      _scheduleDesktopTimer(
+        taskId: taskId,
+        taskTitle: taskTitle,
+        reminderTime: reminderTime,
+        notificationBody: notificationBody,
+        details: details,
+      );
       return;
     }
 
-    await _notificationsPlugin.zonedSchedule(
-      reminderId(taskId),
-      S.current.napozad,
-      notificationBody,
-      scheduledDate,
-      details,
-      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-      uiLocalNotificationDateInterpretation:
-          UILocalNotificationDateInterpretation.absoluteTime,
-      payload: taskId,
-    );
+    try {
+      await _notificationsPlugin.zonedSchedule(
+        reminderId(taskId),
+        S.current.napozad,
+        notificationBody,
+        scheduledDate,
+        details,
+        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        uiLocalNotificationDateInterpretation:
+            UILocalNotificationDateInterpretation.absoluteTime,
+        payload: taskId,
+      );
+      print('Notification SCHEDULED: "$taskTitle" on $scheduledDate');
+    } catch (e) {
+      print('zonedSchedule failed, timer fallback: $e');
+      _scheduleDesktopTimer(
+        taskId: taskId,
+        taskTitle: taskTitle,
+        reminderTime: reminderTime,
+        notificationBody: notificationBody,
+        details: details,
+      );
+    }
+  }
 
-    print('Notification SCHEDULED: "$taskTitle" on $scheduledDate');
+  static void _scheduleDesktopTimer({
+    required String taskId,
+    required String taskTitle,
+    required DateTime reminderTime,
+    required String notificationBody,
+    required NotificationDetails details,
+  }) {
+    final id = reminderId(taskId);
+    _linuxTimers.remove(id)?.cancel();
+    final delay = reminderTime.difference(DateTime.now());
+    if (delay.isNegative) return;
+    _linuxTimers[id] = Timer(delay, () {
+      _linuxTimers.remove(id);
+      _notificationsPlugin
+          .show(id, S.current.napozad, notificationBody, details,
+              payload: taskId)
+          .catchError((e) => print('Desktop notification error: $e'));
+    });
+    print('Notification TIMER set: "$taskTitle" on $reminderTime');
   }
 
   static Future<void> cancelTaskReminder(String taskId) async {
     final id = reminderId(taskId);
     if (kIsWeb) return webCancelNotification(id);
     _linuxTimers.remove(id)?.cancel();
-    await _notificationsPlugin.cancel(id);
-    await deleteServerReminders([id]);
+    try {
+      await _notificationsPlugin.cancel(id);
+    } catch (e) {
+      print('cancelTaskReminder skipped: $e');
+    }
+    unawaited(deleteServerReminders([id]));
     print('The notification has been cancelled.: $taskId');
   }
 
@@ -375,7 +419,11 @@ class TaskNotificationService {
       t.cancel();
     }
     _linuxTimers.clear();
-    await _notificationsPlugin.cancelAll();
+    try {
+      await _notificationsPlugin.cancelAll();
+    } catch (e) {
+      print('cancelAllReminders skipped: $e');
+    }
     print('All notifications canceled');
   }
 }
@@ -549,28 +597,21 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
 
   Future<void> _initializeAndLoadTasks() async {
     try {
-      await _showPermissionIntroIfNeeded();
-      await TaskNotificationService.initialize();
-    } catch (e) {
-      print('Error during initialization: $e');
-    }
-
-    try {
       await loadTasks();
-      if (mounted) {
-        setState(() {
-          _isInitialized = true;
-        });
-      }
     } catch (e) {
       print('Error during initialization: $e');
-      if (mounted) {
-        setState(() => _isInitialized = true);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(S.of(context).err)),
-        );
-      }
     }
+    if (mounted) {
+      setState(() => _isInitialized = true);
+    }
+    unawaited(() async {
+      try {
+        await _showPermissionIntroIfNeeded();
+        await TaskNotificationService.initialize();
+      } catch (e) {
+        print('Error during initialization: $e');
+      }
+    }());
   }
 
   Future<void> loadTasks() async {
@@ -868,7 +909,7 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
 
     final text = S.of(context).zadach;
 
-    Share.share(text);
+    unawaited(shareWaveText(text));
   }
 
   Future<void> _showTaskMenu({
@@ -949,26 +990,36 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
       return;
     }
     final task = tasks[index];
+    final updated = task.copyWith(
+      isCompleted: !task.isCompleted,
+      updatedAt: DateTime.now(),
+    );
     if (!mounted) return;
     setState(() {
-      tasks[index] = task.copyWith(isCompleted: !task.isCompleted);
+      tasks[index] = updated;
     });
     try {
-      if (tasks[index].isCompleted) {
-        await TaskNotificationService.cancelTaskReminder(task.id);
-        await SecureYearWrapStorage.recordTaskCompleted();
-      } else if (task.reminderTime != null) {
-        await TaskNotificationService.scheduleTaskReminder(
-          taskId: task.id,
-          taskTitle: task.title,
-          reminderTime: task.reminderTime!,
-        );
-      }
-      if (!mounted) return;
-      await SecureGoalsStorageService.updateGoalTask(goal.id, tasks[index]);
+      await SecureGoalsStorageService.updateGoalTask(goal.id, updated);
     } catch (e) {
       print('Error toggling task completion: $e');
+      return;
     }
+    unawaited(() async {
+      try {
+        if (updated.isCompleted) {
+          await TaskNotificationService.cancelTaskReminder(task.id);
+          await SecureYearWrapStorage.recordTaskCompleted();
+        } else if (task.reminderTime != null) {
+          await TaskNotificationService.scheduleTaskReminder(
+            taskId: task.id,
+            taskTitle: task.title,
+            reminderTime: task.reminderTime!,
+          );
+        }
+      } catch (e) {
+        print('Failed to update reminder: $e');
+      }
+    }());
   }
 
   void deleteTask(int index) async {
@@ -1350,6 +1401,11 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
         globalPosition: details.globalPosition,
         index: index,
       ),
+      onSecondaryTapDown: (details) => _showTaskMenu(
+        context: context,
+        globalPosition: details.globalPosition,
+        index: index,
+      ),
       child: Container(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(34),
@@ -1374,15 +1430,17 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
         ),
         child: Row(
           children: [
-            InkWell(
-              onTap: () async {
-                if (!task.isCompleted) {
-                  await _checkStreakAndShowIsland(context);
-                }
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
                 toggleTaskCompletion(index);
+                if (!task.isCompleted) {
+                  unawaited(_checkStreakAndShowIsland(context));
+                }
               },
-              borderRadius: BorderRadius.circular(34),
-              child: Container(
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: Container(
                 width: 55,
                 height: 55,
                 decoration: inset.BoxDecoration(
@@ -1404,6 +1462,7 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
                 child: task.isCompleted
                     ? const Icon(Icons.check, color: Colors.white, size: 35)
                     : null,
+              ),
               ),
             ),
             const SizedBox(width: 14),
@@ -1505,7 +1564,8 @@ class _RegularGoalPageState extends State<RegularGoalPage> {
             .from('profiles')
             .select('is_subscribed')
             .eq('id', userId)
-            .maybeSingle();
+            .maybeSingle()
+            .timeout(const Duration(seconds: 3));
             
         if (profileData != null) {
           isSubscribed = profileData['is_subscribed'] ?? false;

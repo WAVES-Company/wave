@@ -3,7 +3,7 @@ description: "wave of goals"
 
 publish_to: 'none'
 
-version: 3.2.2+11
+version: 3.2.3+12
 
 environment:
   sdk: ^3.10.7
@@ -19,6 +19,7 @@ dependencies:
   shared_preferences: ^2.5.5
   flutter_secure_storage: ^10.0.0
   image_picker: ^1.2.1
+  file_selector: ^1.0.3
   path_provider: ^2.1.5
   image_cropper: ^12.2.1
   url_launcher: ^6.3.2
